@@ -4,6 +4,8 @@ import me.mzy.tawami.minecraft.Tawami;
 import me.mzy.tawami.assets.vehicle.AssetScanner;
 import me.mzy.tawami.assets.vehicle.VehicleCatalog;
 import me.mzy.tawami.minecraft.client.command.ClientVehicleCommands;
+import me.mzy.tawami.minecraft.client.gui.GarageMenuHandler;
+import me.mzy.tawami.minecraft.client.gui.VehicleIconCache;
 import me.mzy.tawami.minecraft.client.hud.ClientVehicleHudRenderer;
 import me.mzy.tawami.assets.config.TawamiConfig;
 import me.mzy.tawami.minecraft.client.config.TawamiConfigManager;
@@ -60,6 +62,10 @@ public class TawamiClient implements ClientModInitializer {
 		VehicleCatalog vehicleCatalog = VehicleCatalog.scan(TawamiConfigManager.assetRoots());
 		ClientVehicleCommands.register(vehicleCatalog);
 
+		// In-game garage + keybinding editor
+		VehicleIconCache iconCache = new VehicleIconCache(vehicleCatalog);
+		GarageMenuHandler garageMenu = new GarageMenuHandler(vehicleCatalog, iconCache, inputHandler);
+
 		ClientVehicleManager.initRenderHooks(); // 初始化渲染
 		EntityRendererRegistry.register(Tawami.PHYSICS_VEHICLE_ENTITY, PhysicsVehicleRenderer::new);
 
@@ -68,11 +74,13 @@ public class TawamiClient implements ClientModInitializer {
 			PHYSICS_SCHEDULER.close();
 			PHYSICS_WORLD.closeEventTrace();
 			VehicleTextureUploader.INSTANCE.closeFromAnyThread();
+			garageMenu.close();
 		});
 
 		ClientPhysicsLoop physicsLoop = new ClientPhysicsLoop(
 				PHYSICS_WORLD, PHYSICS_SCHEDULER, inputHandler, traceController);
 		ClientTickEvents.START_CLIENT_TICK.register(physicsLoop::tick);
+		ClientTickEvents.END_CLIENT_TICK.register(garageMenu::tick);
 		ClientVehicleHudRenderer.register();
 		BeamDebugRenderer.register();
 		LatchDebugRenderer.register();

@@ -11,6 +11,8 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 class VehicleCatalogTest {
     @TempDir
@@ -22,6 +24,7 @@ class VehicleCatalogTest {
         write(folderContainer.resolve("vehicles/Pickup/pickup.jbeam"));
         write(folderContainer.resolve("vehicles/Pickup/D15.pc"));
         write(folderContainer.resolve("vehicles/Pickup/offroad.PC"));
+        write(folderContainer.resolve("vehicles/Pickup/default.jpg"));
         write(folderContainer.resolve("vehicles/common/shared.jbeam"));
         write(folderContainer.resolve("vehicles/mesh_only/model.dae"));
 
@@ -29,6 +32,7 @@ class VehicleCatalogTest {
         try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(zipContainer))) {
             add(zip, "wrapped/vehicles/covet/covet.jbeam");
             add(zip, "wrapped/vehicles/covet/DX.pc");
+            add(zip, "wrapped/vehicles/covet/default.jpg");
         }
 
         VehicleCatalog catalog = VehicleCatalog.scan(List.of(tempDir.toFile()));
@@ -38,6 +42,9 @@ class VehicleCatalogTest {
         assertEquals(List.of("D15.pc", "offroad.PC"), catalog.pcFiles("pickup"));
         assertEquals(List.of(), catalog.pcFiles("common"));
         assertEquals(List.of(), catalog.pcFiles("mesh_only"));
+        assertNotNull(catalog.iconEntry("pickup"));
+        assertNotNull(catalog.iconEntry("COVET"));
+        assertNull(catalog.iconEntry("mesh_only"));
     }
 
     private static void write(Path path) throws IOException {

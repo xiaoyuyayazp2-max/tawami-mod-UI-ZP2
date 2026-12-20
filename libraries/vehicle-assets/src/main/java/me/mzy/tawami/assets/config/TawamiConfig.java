@@ -16,6 +16,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /** User configuration loaded from {@code <gameDir>/config/tawami.json}. */
 public final class TawamiConfig {
@@ -27,6 +28,9 @@ public final class TawamiConfig {
 
     /** Asset roots in load order; the first entry is the historical default. */
     public List<String> assetRoots = new ArrayList<>(List.of(DEFAULT_ROOT));
+
+    /** UI language code: "zh_cn" (default) or "en_us". */
+    public String language = "zh_cn";
 
     public Conflict conflict = new Conflict();
     public Input input = new Input();
@@ -78,6 +82,8 @@ public final class TawamiConfig {
         public Boolean autoUpshiftLift;
         public KeyBinding rangeBoxToggle;
         public KeyBinding resetVehicle;
+        /** In-game UI binding: opens the unified menu (garage + keybindings tabs). */
+        public KeyBinding menu;
 
         /** Runtime defaults; these are deliberately not serialized into a new config file. */
         public static Input defaults() {
@@ -99,6 +105,7 @@ public final class TawamiConfig {
             defaults.autoClutchToggle = new KeyBinding("key.keyboard.n");
             defaults.rangeBoxToggle = new KeyBinding("key.keyboard.b");
             defaults.resetVehicle = new KeyBinding("key.keyboard.g");
+            defaults.menu = new KeyBinding("key.keyboard.y");
             return defaults;
         }
     }
@@ -207,11 +214,24 @@ public final class TawamiConfig {
         if (assetRoots == null || assetRoots.isEmpty()) {
             assetRoots = new ArrayList<>(List.of(DEFAULT_ROOT));
         }
+        if (language == null || language.isBlank()) {
+            language = "zh_cn";
+        } else {
+            language = language.toLowerCase(Locale.ROOT);
+            if (!language.equals("zh_cn") && !language.equals("en_us")) {
+                language = "zh_cn";
+            }
+        }
         if (conflict == null) {
             conflict = new Conflict();
         }
         if (input == null) {
             input = new Input();
+        }
+        // The unified menu key must always resolve to a usable binding; a fresh
+        // config serializes input as {} so it would otherwise be null at runtime.
+        if (input.menu == null || input.menu.keys == null || input.menu.keys.isEmpty()) {
+            input.menu = Input.defaults().menu;
         }
         if (diagnostics == null) {
             diagnostics = new Diagnostics();
@@ -284,6 +304,19 @@ public final class TawamiConfig {
             if (!out.contains(legacyFile)) out.add(legacyFile);
         }
         return out;
+    }
+
+    /** Atomically writes this configuration to {@code <configDir>/tawami.json}. */
+    public void save(Path configDir) {
+        if (configDir == null) {
+            return;
+        }
+        try {
+            Files.createDirectories(configDir);
+            writeAtomically(configDir.resolve(FILE_NAME), GSON.toJson(this));
+        } catch (Exception e) {
+            System.err.println("[Tawami] Failed to save config: " + e.getMessage());
+        }
     }
 
     private static void writeAtomically(Path file, String contents) throws Exception {

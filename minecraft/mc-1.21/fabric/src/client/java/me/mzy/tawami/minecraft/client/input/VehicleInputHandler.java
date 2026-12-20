@@ -29,23 +29,23 @@ import java.util.List;
 public final class VehicleInputHandler {
     private static final double MAX_ENTER_DISTANCE_SQUARED = 36.0;
 
-    private final List<InputUtil.Key> exitVehicle;
-    private final List<AxisKey> steering;
-    private final List<AxisKey> throttle;
-    private final List<AxisKey> brake;
-    private final List<AxisKey> clutch;
-    private final List<InputUtil.Key> starter;
-    private final List<InputUtil.Key> shiftUp;
-    private final List<InputUtil.Key> shiftDown;
-    private final List<InputUtil.Key> shiftModeToggle, autoClutchToggle;
+    private List<InputUtil.Key> exitVehicle;
+    private List<AxisKey> steering;
+    private List<AxisKey> throttle;
+    private List<AxisKey> brake;
+    private List<AxisKey> clutch;
+    private List<InputUtil.Key> starter;
+    private List<InputUtil.Key> shiftUp;
+    private List<InputUtil.Key> shiftDown;
+    private List<InputUtil.Key> shiftModeToggle, autoClutchToggle;
     private final TawamiConfig.Input configured;
-    private final List<InputUtil.Key> rangeBoxToggle;
-    private final List<InputUtil.Key> resetVehicle;
+    private List<InputUtil.Key> rangeBoxToggle;
+    private List<InputUtil.Key> resetVehicle;
 
-    private final AxisTimes steeringTimes;
-    private final AxisTimes throttleTimes;
-    private final AxisTimes brakeTimes;
-    private final AxisTimes clutchTimes;
+    private AxisTimes steeringTimes;
+    private AxisTimes throttleTimes;
+    private AxisTimes brakeTimes;
+    private AxisTimes clutchTimes;
 
     private boolean shiftUpWasPressed;
     private boolean shiftDownWasPressed;
@@ -56,8 +56,13 @@ public final class VehicleInputHandler {
     private SoftBodyVehicle controlledVehicle;
 
     public VehicleInputHandler(TawamiConfig.Input input) {
-        TawamiConfig.Input defaults = TawamiConfig.Input.defaults();
         configured = input == null ? new TawamiConfig.Input() : input;
+        reloadBindings();
+    }
+
+    /** Re-parses the backing config so keybinding edits take effect without a restart. */
+    public void reloadBindings() {
+        TawamiConfig.Input defaults = TawamiConfig.Input.defaults();
         exitVehicle = resolve(configured.exitVehicle, defaults.exitVehicle, "exitVehicle");
         steering = resolve(configured.steering, defaults.steering, "steering");
         throttle = resolve(configured.throttle, defaults.throttle, "throttle");
