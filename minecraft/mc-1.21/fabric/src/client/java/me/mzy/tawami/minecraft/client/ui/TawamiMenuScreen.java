@@ -20,7 +20,9 @@ import net.minecraft.client.gui.widget.ButtonWidget;
 import net.minecraft.client.gui.widget.SliderWidget;
 import net.minecraft.client.gui.widget.TextFieldWidget;
 import net.minecraft.text.Text;
+import net.minecraft.util.Identifier;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.function.Consumer;
@@ -30,6 +32,10 @@ import java.util.function.Consumer;
  * lights, debug toggles, gamepad settings and live collision softness tuning.
  * Follows the game language (Chinese for zh_* languages, English otherwise).
  * Commands remain available alongside this screen.
+ *
+ * The Spawn page shows a thumbnail grid built from each vehicle's BeamNG
+ * {@code default.jpg} (search + paging + detail panel), while all other pages
+ * keep the original functionality.
  */
 public final class TawamiMenuScreen extends Screen {
     private static volatile boolean openRequested;
@@ -80,7 +86,22 @@ public final class TawamiMenuScreen extends Screen {
     private static final int OK = 0x66FF88;
     private static final int ERROR = 0xFF6666;
 
+    // Thumbnail grid palette / layout
+    private static final int CELL_W = 112;
+    private static final int CELL_H = 84;
+    private static final int CELL_GAP = 8;
+    private static final int ICON_W = 104;
+    private static final int ICON_H = 58;
+    private static final int PANEL = 0x90000000;
+    private static final int PANEL_BORDER = 0xFF5B9BD5;
+    private static final int ACCENT = 0xFFFFD479;
+    private static final int SELECTED = 0xFF3B6EA5;
+    private static final int BUTTON = 0xFF35587E;
+    private static final int BUTTON_HOVER = 0xFF4672A3;
+    private static final int BUTTON_DISABLED = 0xFF30343A;
+
     private final VehicleCatalog catalog;
+    private final VehicleIconCache icons;
     private final List<String> colorNames = VehiclePaintColor.colorNames();
     private Page page = Page.SPAWN;
     private int vehicleIndex;
@@ -99,21 +120,39 @@ public final class TawamiMenuScreen extends Screen {
     private int contentTop;
     private int statusY;
 
+    // Spawn page grid state
+    private String query = "";
+    private boolean searchFocused;
+    private boolean hexFocused;
+    private int scrollOffset;
+    private String selectedVehicle;
+    private String selectedPc;
+    private double mouseXCache = -1;
+    private double mouseYCache = -1;
+
     public TawamiMenuScreen(VehicleCatalog catalog) {
         super(Text.empty());
         this.catalog = catalog;
+        this.icons = new VehicleIconCache(catalog);
         this.detailedTimings = TawamiConfigManager.get().diagnostics.physicsDetailedTimings;
+        List<String> vehicles = catalog.vehicleNames();
+        if (!vehicles.isEmpty()) {
+            selectedVehicle = vehicles.get(0);
+            selectFirstPc();
+        }
     }
 
     @Override
     protected void init() {
         chinese = isChineseLanguage();
-        int panelHeight = 248;
-        contentWidth = Math.min(420, Math.max(220, this.width - 12));
+        int panelHeight = page == Page.SPAWN ? Math.min(440, this.height - 30) : 248;
+        contentWidth = page == Page.SPAWN
+                ? Math.min(780, this.width - 30)
+                : Math.min(420, Math.max(220, this.width - 12));
         left = (this.width - contentWidth) / 2;
         top = Math.max(4, (this.height - panelHeight) / 2);
         contentTop = top + 44;
-        statusY = Math.min(this.height - 10, top + 232);
+        statusY = Math.min(this.height - 10, top + panelHeight - 16);
         clearChildren();
         hexField = null;
         buildTabs();
@@ -144,6 +183,7 @@ public final class TawamiMenuScreen extends Screen {
     public void removed() {
         super.removed();
         TawamiConfigManager.save();
+        icons.close();
     }
 
     private void rebuild() {
@@ -160,6 +200,8 @@ public final class TawamiMenuScreen extends Screen {
             ButtonWidget button = ButtonWidget.builder(Text.literal(tab == page ? "[" + label + "]" : label),
                     ignored -> {
                         page = tab;
+                        searchFocused = false;
+                        hexFocused = false;
                         rebuild();
                     }).dimensions(x, top + 15, width - 1, ROW_HEIGHT).build();
             button.active = tab != page;
@@ -168,58 +210,12 @@ public final class TawamiMenuScreen extends Screen {
         }
     }
 
+    /**
+     * Spawn page is drawn entirely by hand (grid + detail panel) so the paint
+     * order is fully controlled; input is handled in mouseClicked/charTyped.
+     */
     private void buildSpawnPage() {
-        List<String> vehicles = catalog.vehicleNames();
-        int y = contentTop;
-        int arrow = 22;
-        String vehicleName = selectedVehicleName();
-        addButton("<", left, y, arrow, ROW_HEIGHT, vehicles.size() > 1,
-                () -> cycleVehicle(-1));
-        addButton(vehicleName.isEmpty() ? t("No vehicles found", "未找到车辆") : vehicleName,
-                left + arrow + 2, y, contentWidth - (arrow + 2) * 2 - 4, ROW_HEIGHT, vehicles.size() > 1,
-                () -> cycleVehicle(1));
-        addButton(">", left + contentWidth - arrow, y, arrow, ROW_HEIGHT, vehicles.size() > 1,
-                () -> cycleVehicle(1));
-        y += ROW_STEP;
-
-        List<String> pcs = catalog.pcFiles(vehicleName);
-        String pcName = selectedPcFile(pcs);
-        String defaultConfig = t("(default config)", "(默认配置)");
-        addButton("<", left, y, arrow, ROW_HEIGHT, pcs.size() > 1,
-                () -> cyclePc(pcs, -1));
-        addButton(pcs.isEmpty() ? defaultConfig : (pcName.isEmpty() ? defaultConfig : pcName),
-                left + arrow + 2, y, contentWidth - (arrow + 2) * 2 - 4, ROW_HEIGHT, pcs.size() > 1,
-                () -> cyclePc(pcs, 1));
-        addButton(">", left + contentWidth - arrow, y, arrow, ROW_HEIGHT, pcs.size() > 1,
-                () -> cyclePc(pcs, 1));
-        y += ROW_STEP;
-
-        String colorName = selectedColorName();
-        addButton("<", left, y, arrow, ROW_HEIGHT, colorNames.size() > 1,
-                () -> cycleColor(-1));
-        addButton(t("Paint: ", "车漆：") + colorName, left + arrow + 2, y,
-                contentWidth - (arrow + 2) * 2 - 4, ROW_HEIGHT, colorNames.size() > 1,
-                () -> cycleColor(1));
-        addButton(">", left + contentWidth - arrow, y, arrow, ROW_HEIGHT, colorNames.size() > 1,
-                () -> cycleColor(1));
-        y += ROW_STEP;
-
-        TextFieldWidget field = new TextFieldWidget(textRenderer, left, y, contentWidth - 54, ROW_HEIGHT,
-                Text.literal(t("Hex color", "Hex 颜色")));
-        field.setMaxLength(12);
-        field.setPlaceholder(Text.literal(t("#RRGGBB (optional override)", "#RRGGBB（可选自定义）")));
-        field.setText(hexInput);
-        field.setChangedListener(value -> hexInput = value);
-        hexField = field;
-        addDrawableChild(field);
-        addButton(t("Clear", "清除"), left + contentWidth - 50, y, 50, ROW_HEIGHT, !hexInput.isEmpty(), () -> {
-            hexInput = "";
-            if (hexField != null) hexField.setText("");
-        });
-        y += ROW_STEP;
-
-        addButton(t("Spawn Vehicle", "生成车辆"), left, y, contentWidth, ROW_HEIGHT, !vehicleName.isEmpty(),
-                () -> spawnVehicle(vehicleName, pcName));
+        clampScroll();
     }
 
     private void buildVehiclePage() {
@@ -308,13 +304,13 @@ public final class TawamiMenuScreen extends Screen {
 
         addButton(t("Reset Vehicle", "重置车辆"), left, y, contentWidth, ROW_HEIGHT,
                 hasVehicle && client != null && client.player != null, () -> {
-                    SoftBodyVehicle target = targetVehicle();
-                    if (target != null) {
-                        VehicleInputHandler.resetControlledVehicleAtPlayer(client, target);
-                        setStatus(t("Vehicle reset at player", "车辆已重置到玩家位置"), false);
-                    }
-                    rebuild();
-                });
+            SoftBodyVehicle target = targetVehicle();
+            if (target != null) {
+                VehicleInputHandler.resetControlledVehicleAtPlayer(client, target);
+                setStatus(t("Vehicle reset at player", "车辆已重置到玩家位置"), false);
+            }
+            rebuild();
+        });
     }
 
     private void buildLightsPage() {
@@ -324,10 +320,10 @@ public final class TawamiMenuScreen extends Screen {
         int y = contentTop;
         addButton(t("Headlights: ", "大灯：") + headlightLabel(lighting), left, y, contentWidth, ROW_HEIGHT,
                 hasVehicle, () -> {
-                    SoftBodyVehicle target = targetVehicle();
-                    if (target != null) target.lighting.toggleHeadlights();
-                    rebuild();
-                });
+            SoftBodyVehicle target = targetVehicle();
+            if (target != null) target.lighting.toggleHeadlights();
+            rebuild();
+        });
         y += ROW_STEP;
 
         int half = contentWidth / 2 - 2;
@@ -335,47 +331,47 @@ public final class TawamiMenuScreen extends Screen {
         boolean rightOn = lighting != null && lighting.indicator() == VehicleLighting.INDICATOR_RIGHT;
         addButton(t("Left Indicator: ", "左转向灯：") + onOff(leftOn), left, y, half, ROW_HEIGHT,
                 hasVehicle, () -> {
-                    SoftBodyVehicle target = targetVehicle();
-                    if (target != null) target.lighting.toggleLeftIndicator();
-                    rebuild();
-                });
+            SoftBodyVehicle target = targetVehicle();
+            if (target != null) target.lighting.toggleLeftIndicator();
+            rebuild();
+        });
         addButton(t("Right Indicator: ", "右转向灯：") + onOff(rightOn), left + half + 4, y, half,
                 ROW_HEIGHT, hasVehicle, () -> {
-                    SoftBodyVehicle target = targetVehicle();
-                    if (target != null) target.lighting.toggleRightIndicator();
-                    rebuild();
-                });
+            SoftBodyVehicle target = targetVehicle();
+            if (target != null) target.lighting.toggleRightIndicator();
+            rebuild();
+        });
         y += ROW_STEP;
 
         boolean hazardOn = lighting != null && lighting.indicator() == VehicleLighting.INDICATOR_HAZARD;
         boolean fogOn = lighting != null && lighting.isFogOn();
         addButton(t("Hazard: ", "双闪：") + onOff(hazardOn), left, y, half, ROW_HEIGHT,
                 hasVehicle, () -> {
-                    SoftBodyVehicle target = targetVehicle();
-                    if (target != null) target.lighting.toggleHazard();
-                    rebuild();
-                });
+            SoftBodyVehicle target = targetVehicle();
+            if (target != null) target.lighting.toggleHazard();
+            rebuild();
+        });
         addButton(t("Fog: ", "雾灯：") + onOff(fogOn), left + half + 4, y, half, ROW_HEIGHT,
                 hasVehicle, () -> {
-                    SoftBodyVehicle target = targetVehicle();
-                    if (target != null) target.lighting.toggleFog();
-                    rebuild();
-                });
+            SoftBodyVehicle target = targetVehicle();
+            if (target != null) target.lighting.toggleFog();
+            rebuild();
+        });
     }
 
     private void buildDebugPage() {
         int y = contentTop;
         addButton(t("Beam Wireframes: ", "梁线框：") + onOff(BeamDebugRenderer.isEnabled()), left, y, contentWidth,
                 ROW_HEIGHT, true, () -> {
-                    BeamDebugRenderer.setEnabled(!BeamDebugRenderer.isEnabled());
-                    rebuild();
-                });
+            BeamDebugRenderer.setEnabled(!BeamDebugRenderer.isEnabled());
+            rebuild();
+        });
         y += ROW_STEP;
         addButton(t("Latch Hitboxes: ", "锁扣碰撞箱：") + onOff(LatchDebugRenderer.isEnabled()), left, y, contentWidth,
                 ROW_HEIGHT, true, () -> {
-                    LatchDebugRenderer.setEnabled(!LatchDebugRenderer.isEnabled());
-                    rebuild();
-                });
+            LatchDebugRenderer.setEnabled(!LatchDebugRenderer.isEnabled());
+            rebuild();
+        });
         y += ROW_STEP;
         String trace = TawamiClient.PHYSICS_WORLD.eventTraceRecording() ? t("RECORDING", "记录中")
                 : TawamiClient.PHYSICS_WORLD.eventTraceWriting() ? t("SAVING...", "保存中...") : t("OFF", "关");
@@ -392,12 +388,12 @@ public final class TawamiMenuScreen extends Screen {
         y += ROW_STEP;
         addButton(t("Detailed Timings: ", "详细计时：") + onOff(detailedTimings), left, y, contentWidth,
                 ROW_HEIGHT, true, () -> {
-                    detailedTimings = !detailedTimings;
-                    TawamiConfigManager.get().diagnostics.physicsDetailedTimings = detailedTimings;
-                    TawamiClient.PHYSICS_WORLD.setDetailedTimingsEnabled(detailedTimings);
-                    TawamiConfigManager.save();
-                    rebuild();
-                });
+            detailedTimings = !detailedTimings;
+            TawamiConfigManager.get().diagnostics.physicsDetailedTimings = detailedTimings;
+            TawamiClient.PHYSICS_WORLD.setDetailedTimingsEnabled(detailedTimings);
+            TawamiConfigManager.save();
+            rebuild();
+        });
         y += ROW_STEP;
 
         float contactRelaxation = (float) TawamiConfigManager.get().collision.relaxation;
@@ -453,9 +449,15 @@ public final class TawamiMenuScreen extends Screen {
 
     @Override
     public void render(DrawContext context, int mouseX, int mouseY, float delta) {
+        mouseXCache = mouseX;
+        mouseYCache = mouseY;
         super.render(context, mouseX, mouseY, delta);
         context.drawCenteredTextWithShadow(textRenderer, Text.literal(t("Tawami Menu", "Tawami 菜单")),
                 this.width / 2, top, TEXT);
+
+        if (page == Page.SPAWN) {
+            renderSpawnGrid(context, mouseX, mouseY);
+        }
 
         if (page == Page.VEHICLE || page == Page.LIGHTS) {
             SoftBodyVehicle vehicle = targetVehicle();
@@ -494,6 +496,340 @@ public final class TawamiMenuScreen extends Screen {
             context.drawCenteredTextWithShadow(textRenderer, Text.literal(status),
                     this.width / 2, statusY, statusError ? ERROR : OK);
         }
+    }
+
+    // ---- Spawn grid rendering / layout ---------------------------------
+
+    private int spawnGridWidth() {
+        return (int) (contentWidth * 0.58);
+    }
+
+    private int spawnColumns() {
+        return Math.max(1, (spawnGridWidth() - 8) / (CELL_W + CELL_GAP));
+    }
+
+    private int spawnVisibleRows() {
+        return Math.max(1, (statusY - contentTop - 34) / (CELL_H + CELL_GAP));
+    }
+
+    private int detailX() {
+        return left + spawnGridWidth() + 10;
+    }
+
+    private int detailWidth() {
+        return contentWidth - spawnGridWidth() - 10;
+    }
+
+    private List<String> filteredVehicles() {
+        List<String> all = catalog.vehicleNames();
+        if (query.isEmpty()) return all;
+        String q = query.toLowerCase(Locale.ROOT);
+        List<String> out = new ArrayList<>();
+        for (String v : all) {
+            if (v.toLowerCase(Locale.ROOT).contains(q)) out.add(v);
+        }
+        return out;
+    }
+
+    private void clampScroll() {
+        int cols = spawnColumns();
+        int rows = spawnVisibleRows();
+        int totalRows = (filteredVehicles().size() + cols - 1) / cols;
+        scrollOffset = Math.max(0, Math.min(scrollOffset, Math.max(0, totalRows - rows)));
+    }
+
+    private void ensureSelectedVisible() {
+        List<String> v = filteredVehicles();
+        int idx = v.indexOf(selectedVehicle);
+        if (idx < 0) return;
+        int cols = spawnColumns();
+        int row = idx / cols;
+        int rows = spawnVisibleRows();
+        if (row < scrollOffset) scrollOffset = row;
+        else if (row >= scrollOffset + rows) scrollOffset = row - rows + 1;
+        clampScroll();
+    }
+
+    private void selectFirstPc() {
+        List<String> pcs = catalog.pcFiles(selectedVehicle);
+        selectedPc = pcs.isEmpty() ? "" : pcs.get(0);
+    }
+
+    private void renderSpawnGrid(DrawContext context, int mouseX, int mouseY) {
+        int gridW = spawnGridWidth();
+
+        // Search bar
+        int searchX = left + 4;
+        int searchY = contentTop;
+        int searchW = gridW - 8;
+        int searchH = 20;
+        context.fill(searchX - 1, searchY - 1, searchX + searchW + 1, searchY + searchH + 1,
+                searchFocused ? ACCENT : PANEL_BORDER);
+        context.fill(searchX, searchY, searchX + searchW, searchY + searchH, 0xFF181C22);
+        String shown = query.isEmpty() ? t("Search vehicles...", "搜索车辆...") : query;
+        context.drawTextWithShadow(textRenderer, Text.literal(shown), searchX + 4, searchY + 6,
+                query.isEmpty() ? 0x808080 : TEXT);
+
+        List<String> visible = filteredVehicles();
+        int gridY = contentTop + 26;
+        int cols = spawnColumns();
+        int rows = spawnVisibleRows();
+        int start = scrollOffset;
+
+        for (int slot = 0; slot < cols * rows; slot++) {
+            int row = slot / cols;
+            int col = slot % cols;
+            int index = (start + row) * cols + col;
+            if (index >= visible.size()) break;
+            String name = visible.get(index);
+            int cx = left + 4 + col * (CELL_W + CELL_GAP);
+            int cy = gridY + row * (CELL_H + CELL_GAP);
+
+            boolean selected = name.equals(selectedVehicle);
+            context.fill(cx - 2, cy - 2, cx + CELL_W + 2, cy + CELL_H + 2, selected ? ACCENT : PANEL_BORDER);
+            context.fill(cx, cy, cx + CELL_W, cy + CELL_H, 0xFF181C22);
+
+            Identifier icon = icons.get(name);
+            context.drawTexture(icon, cx + (CELL_W - ICON_W) / 2, cy + 3, 0, 0, ICON_W, ICON_H, ICON_W, ICON_H);
+
+            String label = name.length() > 16 ? name.substring(0, 15) + "\u2026" : name;
+            int labelW = textRenderer.getWidth(label);
+            context.drawTextWithShadow(textRenderer, Text.literal(label),
+                    cx + (CELL_W - labelW) / 2, cy + ICON_H + 8, selected ? ACCENT : TEXT);
+        }
+
+        int totalRows = (visible.size() + cols - 1) / cols;
+        int pageNo = totalRows == 0 ? 0 : Math.min(totalRows, start + 1);
+        int totalPages = Math.max(1, totalRows - rows + 1);
+        String hint = t("Vehicles: ", "车辆：") + visible.size() + "   " + t("Page", "页") + " " + pageNo + "/" + totalPages;
+        context.drawTextWithShadow(textRenderer, Text.literal(hint), left + 4, statusY + 2, 0x9FB0C0);
+
+        // Detail panel
+        int dx = detailX();
+        int dw = detailWidth();
+        context.fill(dx - 4, contentTop - 12, dx + dw, statusY + 8, PANEL);
+        context.fill(dx - 4, contentTop - 12, dx + dw, contentTop - 11, PANEL_BORDER);
+        context.fill(dx - 4, statusY + 7, dx + dw, statusY + 8, PANEL_BORDER);
+        context.fill(dx - 4, contentTop - 12, dx - 3, statusY + 8, PANEL_BORDER);
+        context.fill(dx + dw - 1, contentTop - 12, dx + dw, statusY + 8, PANEL_BORDER);
+
+        if (selectedVehicle != null) {
+            context.drawTextWithShadow(textRenderer, Text.literal(selectedVehicle), dx + 4, contentTop, ACCENT);
+            context.drawTextWithShadow(textRenderer, Text.literal(t("Config", "配置")), dx + 4, contentTop + 16, TEXT);
+            List<String> pcs = catalog.pcFiles(selectedVehicle);
+            int pcY = contentTop + 30;
+            int maxRows = 4;
+            for (int i = 0; i < Math.min(pcs.size(), maxRows); i++) {
+                String pc = pcs.get(i);
+                boolean sel = pc.equals(selectedPc);
+                int y = pcY + i * 14;
+                if (sel) context.fill(dx + 2, y - 2, dx + dw - 6, y + 12, SELECTED);
+                String pcLabel = pc.length() > 26 ? pc.substring(0, 25) + "\u2026" : pc;
+                context.drawTextWithShadow(textRenderer, Text.literal(pcLabel), dx + 6, y, sel ? ACCENT : 0xC8D4E0);
+            }
+
+            // Paint choice row
+            int paintY = contentTop + 84;
+            int arrow = 22;
+            drawButton(context, dx + 2, paintY, arrow, 20, "<", mouseX, mouseY, colorNames.size() > 1);
+            String colorName = selectedColorName();
+            drawButton(context, dx + 2 + arrow + 2, paintY, dw - (arrow + 2) * 2 - 8, 20,
+                    t("Paint: ", "车漆：") + colorName, mouseX, mouseY, true);
+            drawButton(context, dx + dw - arrow - 6, paintY, arrow, 20, ">", mouseX, mouseY, colorNames.size() > 1);
+
+            // Hex color row
+            int hexY = contentTop + 112;
+            int hexFieldW = dw - 8 - 50;
+            context.fill(dx + 2, hexY, dx + 2 + hexFieldW, hexY + 20, 0xFF000000);
+            context.fill(dx + 2, hexY, dx + 2 + hexFieldW, hexY + 1, hexFocused ? ACCENT : PANEL_BORDER);
+            String hexShown = hexInput.isEmpty() ? t("#RRGGBB (optional)", "#RRGGBB（可选）") : hexInput;
+            context.drawTextWithShadow(textRenderer, Text.literal(hexShown), dx + 6, hexY + 6,
+                    hexInput.isEmpty() ? 0x808080 : TEXT);
+            drawButton(context, dx + dw - 52, hexY, 46, 20, t("Clear", "清除"), mouseX, mouseY, !hexInput.isEmpty());
+
+            // Spawn button
+            boolean canSpawn = ClientPlayNetworking.canSend(VehicleSpawnPayload.ID);
+            drawButton(context, dx + 2, contentTop + 142, dw - 8, 28,
+                    t("Spawn Vehicle", "生成车辆"), mouseX, mouseY, canSpawn);
+        } else {
+            context.drawTextWithShadow(textRenderer,
+                    Text.literal(t("No vehicles found", "未找到车辆")), dx + 4, contentTop + 4, ERROR);
+        }
+    }
+
+    private void drawButton(DrawContext context, int x, int y, int w, int h,
+                            String label, double mouseX, double mouseY, boolean enabled) {
+        boolean hover = enabled && mouseX >= x && mouseX <= x + w && mouseY >= y && mouseY <= y + h;
+        int bg = !enabled ? BUTTON_DISABLED : (hover ? BUTTON_HOVER : BUTTON);
+        context.fill(x, y, x + w, y + h, bg);
+        context.fill(x, y, x + w, y + 1, PANEL_BORDER);
+        context.fill(x, y + h - 1, x + w, y + h, PANEL_BORDER);
+        context.fill(x, y, x + 1, y + h, PANEL_BORDER);
+        context.fill(x + w - 1, y, x + w, y + h, PANEL_BORDER);
+        int tw = textRenderer.getWidth(label);
+        context.drawTextWithShadow(textRenderer, Text.literal(label),
+                x + (w - tw) / 2, y + (h - 8) / 2, enabled ? TEXT : 0x808890);
+    }
+
+    private boolean hitButton(double mouseX, double mouseY, int x, int y, int w, int h) {
+        return mouseX >= x && mouseX <= x + w && mouseY >= y && mouseY <= y + h;
+    }
+
+    @Override
+    public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        if (page != Page.SPAWN) {
+            return super.mouseClicked(mouseX, mouseY, button);
+        }
+        if (button != 0) {
+            return super.mouseClicked(mouseX, mouseY, button);
+        }
+        // Tab bar (drawn by super, but our hand-drawn page must forward clicks)
+        if (mouseY >= top + 15 && mouseY <= top + 15 + ROW_HEIGHT) {
+            Page[] pages = Page.values();
+            int tw = contentWidth / pages.length;
+            for (int i = 0; i < pages.length; i++) {
+                int x = left + i * tw;
+                int w = (i == pages.length - 1) ? left + contentWidth - x : tw;
+                if (mouseX >= x && mouseX <= x + w) {
+                    page = pages[i];
+                    searchFocused = false;
+                    hexFocused = false;
+                    rebuild();
+                    return true;
+                }
+            }
+        }
+
+        // Search / hex focus
+        int gridW = spawnGridWidth();
+        int searchX = left + 4;
+        int searchW = gridW - 8;
+        searchFocused = mouseX >= searchX && mouseX <= searchX + searchW
+                && mouseY >= contentTop && mouseY <= contentTop + 20;
+        if (searchFocused) {
+            hexFocused = false;
+            return true;
+        }
+
+        int dx = detailX();
+        int dw = detailWidth();
+        int hexFieldW = dw - 8 - 50;
+        hexFocused = mouseX >= dx + 2 && mouseX <= dx + 2 + hexFieldW
+                && mouseY >= contentTop + 112 && mouseY <= contentTop + 132;
+        if (hexFocused) {
+            searchFocused = false;
+            return true;
+        }
+
+        // PC selection
+        if (mouseX >= dx && mouseX <= dx + dw - 4 && selectedVehicle != null) {
+            List<String> pcs = catalog.pcFiles(selectedVehicle);
+            int pcY = contentTop + 30;
+            int idx = (int) ((mouseY - pcY) / 14);
+            if (idx >= 0 && idx < Math.min(pcs.size(), 4)) {
+                selectedPc = pcs.get(idx);
+                return true;
+            }
+        }
+
+        // Paint arrows / label
+        int paintY = contentTop + 84;
+        int arrow = 22;
+        if (hitButton(mouseX, mouseY, dx + 2, paintY, arrow, 20)) {
+            cycleColor(-1);
+            return true;
+        }
+        if (hitButton(mouseX, mouseY, dx + dw - arrow - 6, paintY, arrow, 20)) {
+            cycleColor(1);
+            return true;
+        }
+        if (hitButton(mouseX, mouseY, dx + 2 + arrow + 2, paintY, dw - (arrow + 2) * 2 - 8, 20)) {
+            cycleColor(1);
+            return true;
+        }
+
+        // Clear hex
+        if (hitButton(mouseX, mouseY, dx + dw - 52, contentTop + 112, 46, 20)) {
+            hexInput = "";
+            return true;
+        }
+
+        // Spawn
+        if (hitButton(mouseX, mouseY, dx + 2, contentTop + 142, dw - 8, 28)) {
+            if (selectedVehicle != null && ClientPlayNetworking.canSend(VehicleSpawnPayload.ID)) {
+                spawnVehicle(selectedVehicle, selectedPc);
+            }
+            return true;
+        }
+
+        // Grid cell selection
+        int gridY = contentTop + 26;
+        int cols = spawnColumns();
+        int col = (int) ((mouseX - left - 4) / (CELL_W + CELL_GAP));
+        int rowInView = (int) ((mouseY - gridY) / (CELL_H + CELL_GAP));
+        if (col >= 0 && col < cols && rowInView >= 0) {
+            List<String> visible = filteredVehicles();
+            int index = (scrollOffset + rowInView) * cols + col;
+            if (index >= 0 && index < visible.size()) {
+                selectedVehicle = visible.get(index);
+                selectFirstPc();
+                return true;
+            }
+        }
+
+        searchFocused = false;
+        hexFocused = false;
+        return false;
+    }
+
+    @Override
+    public boolean mouseScrolled(double mouseX, double mouseY, double horizontal, double vertical) {
+        if (page == Page.SPAWN) {
+            int before = scrollOffset;
+            clampScroll();
+            scrollOffset -= vertical > 0 ? 1 : -1;
+            clampScroll();
+            return scrollOffset != before;
+        }
+        return false;
+    }
+
+    @Override
+    public boolean charTyped(char chr, int modifiers) {
+        if (page == Page.SPAWN) {
+            if (searchFocused && (chr == ' ' || !Character.isISOControl(chr))) {
+                query += chr;
+                scrollOffset = 0;
+                return true;
+            }
+            if (hexFocused && !Character.isISOControl(chr)) {
+                hexInput += chr;
+                return true;
+            }
+        }
+        return super.charTyped(chr, modifiers);
+    }
+
+    @Override
+    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if (page == Page.SPAWN) {
+            if (searchFocused && keyCode == 259 /* backspace */ && !query.isEmpty()) {
+                query = query.substring(0, query.length() - 1);
+                scrollOffset = 0;
+                return true;
+            }
+            if (hexFocused && keyCode == 259 && !hexInput.isEmpty()) {
+                hexInput = hexInput.substring(0, hexInput.length() - 1);
+                return true;
+            }
+            if ((searchFocused || hexFocused)
+                    && (keyCode == 256 /* escape */ || keyCode == 257 /* enter */)) {
+                searchFocused = false;
+                hexFocused = false;
+                return true;
+            }
+        }
+        return super.keyPressed(keyCode, scanCode, modifiers);
     }
 
     private ButtonWidget addButton(String label, int x, int y, int width, int height,
@@ -549,14 +885,12 @@ public final class TawamiMenuScreen extends Screen {
     private void cycleColor(int delta) {
         if (colorNames.isEmpty()) return;
         colorIndex = Math.floorMod(colorIndex + delta, colorNames.size());
-        rebuild();
     }
 
     private void spawnVehicle(String vehicleName, String pcName) {
         if (!ClientPlayNetworking.canSend(VehicleSpawnPayload.ID)) {
             setStatus(t("The server does not support Tawami vehicle spawning",
                     "服务器不支持 Tawami 生成车辆"), true);
-            rebuild();
             return;
         }
         String rawColor = hexInput.trim().isEmpty() ? selectedColorName() : hexInput.trim();
@@ -564,7 +898,6 @@ public final class TawamiMenuScreen extends Screen {
         if (canonicalColor == null) {
             setStatus(t("Invalid paint color '" + rawColor + "'. Use a color name or #RRGGBB.",
                     "无效车漆颜色 '" + rawColor + "'，请使用颜色名或 #RRGGBB。"), true);
-            rebuild();
             return;
         }
         ClientPlayNetworking.send(new VehicleSpawnPayload(vehicleName, pcName, canonicalColor));
