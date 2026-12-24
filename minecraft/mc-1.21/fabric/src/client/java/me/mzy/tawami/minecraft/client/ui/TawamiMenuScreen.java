@@ -176,7 +176,8 @@ public final class TawamiMenuScreen extends Screen {
     protected void init() {
         chinese = isChineseLanguage();
         boolean tallPanel = page == Page.SPAWN || page == Page.KEYBINDS;
-        int panelHeight = tallPanel ? Math.min(440, this.height - 30) : 248;
+        int panelHeight = tallPanel ? Math.min(440, this.height - 30)
+                : (page == Page.SETTINGS ? Math.min(280, this.height - 30) : 248);
         contentWidth = switch (page) {
             case SPAWN -> Math.min(780, this.width - 30);
             case KEYBINDS -> Math.min(640, this.width - 30);
@@ -479,6 +480,13 @@ public final class TawamiMenuScreen extends Screen {
             TawamiConfigManager.get().gamepad.triggerDeadzone = 0.05;
             setStatus(t("Gamepad deadzones reset", "手柄死区已重置"), false);
             rebuild();
+        });
+        y += ROW_STEP;
+
+        addButton(t("Clear failed-vehicle blacklist", "清除加载失败车辆记录"),
+                left, y, contentWidth, ROW_HEIGHT, true, () -> {
+            ClientVehicleManager.clearFailureBlacklist();
+            setStatus(t("Failed-vehicle blacklist cleared", "已清除加载失败车辆记录"), true);
         });
     }
 

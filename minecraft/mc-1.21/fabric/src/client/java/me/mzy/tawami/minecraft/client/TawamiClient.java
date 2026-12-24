@@ -52,6 +52,7 @@ public class TawamiClient implements ClientModInitializer {
 		// 加载配置文件，确定资产根列表并确保目录存在
 		TawamiConfig config = TawamiConfigManager.initialize(
 				FabricLoader.getInstance().getConfigDir(), GAME_DIR);
+		ClientVehicleManager.configureFailureCache(FabricLoader.getInstance().getConfigDir());
 		PHYSICS_WORLD.setContactRelaxation((float) config.collision.relaxation);
 		PHYSICS_WORLD.setPlasticRelaxation((float) config.collision.plasticRelaxation);
 		Tawami.LOGGER.info("Tawami client build: coordinate-sync-v6 (protocol 2, 5Hz quantized node sync, Xbox + PS4 gamepad support)");

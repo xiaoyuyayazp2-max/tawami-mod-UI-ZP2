@@ -32,6 +32,7 @@ import net.minecraft.world.chunk.ChunkStatus;
 import org.joml.Vector3d;
 
 import java.io.File;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -171,67 +172,75 @@ public final class ClientVehicleManager {
         enforceCacheBudget();
     }
 
+    public static void configureFailureCache(Path configDir) {
+        LOAD_FAILURES.configureBlacklist(configDir);
+    }
+
+    public static void clearFailureBlacklist() {
+        LOAD_FAILURES.clearBlacklist();
+    }
+
     private static ManagedVehicle createVehicle(MinecraftClient client, PhysicsVehicleEntity vehicleEntity) {
         String rootPart = vehicleEntity.getRootPartName();
         if (rootPart.isEmpty()) {
             return null;
         }
-
-        SoftBodyVehicle softBody = new SoftBodyVehicle(rootPart);
-        softBody.setWorldOrigin(vehicleEntity.getX(), vehicleEntity.getY(), vehicleEntity.getZ());
-        softBody.setCollisionSoftness((float) TawamiConfigManager.get().collision.softness);
-        Map<String, com.google.gson.JsonObject> localRegistry = new HashMap<>();
-        List<File> assetRoots = TawamiConfigManager.assetRoots();
-
-        long totalStart = LoadTiming.start();
-        long phaseStart = LoadTiming.start();
-        var localConfig = JBeamLoader.loadConfiguration(
-                assetRoots,
-                rootPart,
-                vehicleEntity.getPcFileName(),
-                localRegistry
-        );
-        if (localConfig == null) {
-            // The named .pc could not be resolved. Stopping here is the point: an
-            // empty userConfig assembles every slot from its default part, so
-            // carrying on would produce a vehicle other than the one that was asked
-            // for, with nothing reported.
-            LOAD_FAILURES.recordFailure(
-                    vehicleEntity.getId(),
-                    vehicleEntity.getUuid(),
-                    rootPart,
-                    vehicleEntity.getPcFileName());
-            System.err.println("Vehicle load failed for entity " + vehicleEntity.getId());
+        String pcFile = vehicleEntity.getPcFileName();
+        if (LOAD_FAILURES.isBlacklisted(rootPart, pcFile)) {
+            Tawami.LOGGER.warn("Skipping vehicle {} ({}/{}): previously crashed the client; "
+                    + "delete config/tawami-load-failures.txt to retry",
+                    vehicleEntity.getId(), rootPart, pcFile);
             return null;
         }
-        LoadTiming.log("[load 1/4] JBeam scan + parse", phaseStart);
 
-        // Assembly comes before the mesh import because the flexbody table it builds
-        // is what names the meshes this vehicle needs. Importing by name is what keeps
-        // the load off the ~615 MB of common assets the vehicle never touches.
-        phaseStart = LoadTiming.start();
-        boolean assembled = new JBeamAssembler(assetRoots).assembleVehicle(
-                rootPart,
-                localConfig,
-                localRegistry,
-                softBody
-        );
-        if (!assembled) {
-            // Nothing has been acquired yet here, so there is nothing to release —
-            // releasing would unbalance a live sibling instance's ref count.
-            LOAD_FAILURES.recordFailure(
-                    vehicleEntity.getId(),
-                    vehicleEntity.getUuid(),
-                    rootPart,
-                    vehicleEntity.getPcFileName());
-            System.err.println("Vehicle assembly failed for entity " + vehicleEntity.getId());
-            return null;
-        }
-        LoadTiming.log("[load 2/4] assembly", phaseStart);
-
+        SoftBodyVehicle softBody = null;
         boolean materialsAcquired = false;
         boolean meshesAcquired = false;
+        long totalStart = LoadTiming.start();
         try {
+            Runtime runtime = Runtime.getRuntime();
+            long availableHeap = runtime.maxMemory() - (runtime.totalMemory() - runtime.freeMemory());
+            if (availableHeap < 256L * 1024L * 1024L) {
+                enforceCacheBudget();
+            }
+
+            softBody = new SoftBodyVehicle(rootPart);
+            softBody.setWorldOrigin(vehicleEntity.getX(), vehicleEntity.getY(), vehicleEntity.getZ());
+            softBody.setCollisionSoftness((float) TawamiConfigManager.get().collision.softness);
+            Map<String, com.google.gson.JsonObject> localRegistry = new HashMap<>();
+            List<File> assetRoots = TawamiConfigManager.assetRoots();
+
+            long phaseStart = LoadTiming.start();
+            var localConfig = JBeamLoader.loadConfiguration(
+                    assetRoots, rootPart, pcFile, localRegistry);
+            if (localConfig == null) {
+                // The named .pc could not be resolved. Stopping here is the point: an
+                // empty userConfig assembles every slot from its default part, so
+                // carrying on would produce a vehicle other than the one that was asked
+                // for, with nothing reported.
+                LOAD_FAILURES.recordFailure(
+                        vehicleEntity.getId(), vehicleEntity.getUuid(), rootPart, pcFile);
+                System.err.println("Vehicle load failed for entity " + vehicleEntity.getId());
+                return null;
+            }
+            LoadTiming.log("[load 1/4] JBeam scan + parse", phaseStart);
+
+            // Assembly comes before the mesh import because the flexbody table it builds
+            // is what names the meshes this vehicle needs. Importing by name is what keeps
+            // the load off the ~615 MB of common assets the vehicle never touches.
+            phaseStart = LoadTiming.start();
+            boolean assembled = new JBeamAssembler(assetRoots).assembleVehicle(
+                    rootPart, localConfig, localRegistry, softBody);
+            if (!assembled) {
+                // Nothing has been acquired yet here, so there is nothing to release —
+                // releasing would unbalance a live sibling instance's ref count.
+                LOAD_FAILURES.recordFailure(
+                        vehicleEntity.getId(), vehicleEntity.getUuid(), rootPart, pcFile);
+                System.err.println("Vehicle assembly failed for entity " + vehicleEntity.getId());
+                return null;
+            }
+            LoadTiming.log("[load 2/4] assembly", phaseStart);
+
             phaseStart = LoadTiming.start();
             // Both resource loaders retain the namespace before doing their
             // potentially failing scan/import work, so mark ownership first.
@@ -264,19 +273,31 @@ public final class ClientVehicleManager {
             managed.estimatedRetainedBytes = VehicleMemoryEstimator.estimateRetainedBytes(softBody);
             managed.lastUseOrder = ++cacheUseSequence;
             return managed;
-        } catch (RuntimeException failure) {
-            softBody.clear();
-            if (meshesAcquired) {
-                DaeMeshLoader.releaseVehicleModels(rootPart);
-            }
-            if (materialsAcquired) {
-                MaterialLibrary.releaseMaterials(rootPart);
+        } catch (Throwable failure) {
+            releaseFailedLoad(softBody, rootPart, meshesAcquired, materialsAcquired);
+            if (failure instanceof Error) {
+                // OutOfMemoryError / StackOverflowError from an oversized vehicle:
+                // blacklist it so reopening this world skips it instead of crashing again.
+                if (failure instanceof OutOfMemoryError) System.gc();
+                LOAD_FAILURES.recordPermanentFailure(rootPart, pcFile);
             }
             LOAD_FAILURES.recordFailure(
-                    vehicleEntity.getId(), vehicleEntity.getUuid(), rootPart, vehicleEntity.getPcFileName());
-            Tawami.LOGGER.error("Vehicle load failed for entity {} ({}/{})",
-                    vehicleEntity.getId(), rootPart, vehicleEntity.getPcFileName(), failure);
+                    vehicleEntity.getId(), vehicleEntity.getUuid(), rootPart, pcFile);
+            Tawami.LOGGER.error("Vehicle load failed for entity {} ({}/{}); skipping safely",
+                    vehicleEntity.getId(), rootPart, pcFile, failure);
             return null;
+        }
+    }
+
+    private static void releaseFailedLoad(SoftBodyVehicle softBody, String rootPart,
+                                          boolean meshesAcquired, boolean materialsAcquired) {
+        try {
+            if (softBody != null) softBody.clear();
+            if (meshesAcquired) DaeMeshLoader.releaseVehicleModels(rootPart);
+            if (materialsAcquired) MaterialLibrary.releaseMaterials(rootPart);
+        } catch (Throwable cleanupFailure) {
+            Tawami.LOGGER.warn("Cleanup after failed vehicle load ({}) encountered an error",
+                    rootPart, cleanupFailure);
         }
     }
 

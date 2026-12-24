@@ -70,6 +70,38 @@ public class VoxelSnapshot {
         return false;
     }
 
+    /**
+     * Highest solid surface Y below {@code maxY} at the given (X, Z) column,
+     * considering only cached cells from {@code minY} to {@code maxY}.
+     * Returns {@link Double#NaN} when there is no solid surface in that range.
+     */
+    public double surfaceTop(double worldX, double worldZ, double minY, double maxY) {
+        int bx = (int) Math.floor(worldX);
+        int bz = (int) Math.floor(worldZ);
+        int byMin = (int) Math.floor(minY);
+        int byMax = (int) Math.floor(maxY);
+        double fracX = worldX - bx;
+        double fracZ = worldZ - bz;
+        double best = Double.NaN;
+        for (int y = byMin; y <= byMax; y++) {
+            VoxelCell cell = cache.get(asLong(bx, y, bz));
+            if (cell == null || cell.type == TYPE_AIR) continue;
+            if (cell.type == TYPE_FULL) {
+                best = y + 1.0;
+                continue;
+            }
+            float[] aabbs = cell.aabbs;
+            for (int i = 0; i < aabbs.length; i += 6) {
+                if (fracX >= aabbs[i] && fracX <= aabbs[i + 3]
+                        && fracZ >= aabbs[i + 2] && fracZ <= aabbs[i + 5]) {
+                    double top = y + aabbs[i + 4];
+                    if (Double.isNaN(best) || top > best) best = top;
+                }
+            }
+        }
+        return best;
+    }
+
     public static long asLong(int x, int y, int z) {
         long l = 0L;
         l |= ((long) x & 0x3FFFFFFL) << 38;
