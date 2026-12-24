@@ -32,29 +32,30 @@ import java.util.List;
 /** Polls configured vehicle controls and owns their edge-triggered state. */
 public final class VehicleInputHandler {
     private static final double MAX_ENTER_DISTANCE_SQUARED = 36.0;
+    private static volatile VehicleInputHandler active;
 
-    private final List<InputUtil.Key> exitVehicle;
-    private final List<AxisKey> steering;
-    private final List<AxisKey> throttle;
-    private final List<AxisKey> brake;
-    private final List<AxisKey> clutch;
-    private final List<InputUtil.Key> starter;
-    private final List<InputUtil.Key> shiftUp;
-    private final List<InputUtil.Key> shiftDown;
-    private final List<InputUtil.Key> shiftModeToggle, autoClutchToggle;
+    private List<InputUtil.Key> exitVehicle;
+    private List<AxisKey> steering;
+    private List<AxisKey> throttle;
+    private List<AxisKey> brake;
+    private List<AxisKey> clutch;
+    private List<InputUtil.Key> starter;
+    private List<InputUtil.Key> shiftUp;
+    private List<InputUtil.Key> shiftDown;
+    private List<InputUtil.Key> shiftModeToggle, autoClutchToggle;
     private final TawamiConfig.Input configured;
-    private final List<InputUtil.Key> rangeBoxToggle;
-    private final List<InputUtil.Key> resetVehicle;
-    private final List<InputUtil.Key> headlightToggle;
-    private final List<InputUtil.Key> leftIndicator;
-    private final List<InputUtil.Key> rightIndicator;
-    private final List<InputUtil.Key> hazardToggle;
-    private final List<InputUtil.Key> fogToggle;
+    private List<InputUtil.Key> rangeBoxToggle;
+    private List<InputUtil.Key> resetVehicle;
+    private List<InputUtil.Key> headlightToggle;
+    private List<InputUtil.Key> leftIndicator;
+    private List<InputUtil.Key> rightIndicator;
+    private List<InputUtil.Key> hazardToggle;
+    private List<InputUtil.Key> fogToggle;
 
-    private final AxisTimes steeringTimes;
-    private final AxisTimes throttleTimes;
-    private final AxisTimes brakeTimes;
-    private final AxisTimes clutchTimes;
+    private AxisTimes steeringTimes;
+    private AxisTimes throttleTimes;
+    private AxisTimes brakeTimes;
+    private AxisTimes clutchTimes;
 
     private boolean shiftUpWasPressed;
     private boolean shiftDownWasPressed;
@@ -77,8 +78,14 @@ public final class VehicleInputHandler {
 
     public VehicleInputHandler(TawamiConfig.Input input, TawamiConfig.Gamepad gamepad) {
         gamepadConfig = gamepad;
-        TawamiConfig.Input defaults = TawamiConfig.Input.defaults();
         configured = input == null ? new TawamiConfig.Input() : input;
+        active = this;
+        reloadBindings();
+    }
+
+    /** Re-resolves every configured key from {@link TawamiConfig.Input} in place. */
+    public void reloadBindings() {
+        TawamiConfig.Input defaults = TawamiConfig.Input.defaults();
         exitVehicle = resolve(configured.exitVehicle, defaults.exitVehicle, "exitVehicle");
         steering = resolve(configured.steering, defaults.steering, "steering");
         throttle = resolve(configured.throttle, defaults.throttle, "throttle");
@@ -101,6 +108,24 @@ public final class VehicleInputHandler {
         throttleTimes = times(configured.throttle, defaults.throttle);
         brakeTimes = times(configured.brake, defaults.brake);
         clutchTimes = times(configured.clutch, defaults.clutch);
+        shiftUpWasPressed = false;
+        shiftDownWasPressed = false;
+        shiftModeWasPressed = false;
+        autoClutchWasPressed = false;
+        rangeBoxToggleWasPressed = false;
+        resetWasPressed = false;
+        exitWasPressed = false;
+        headlightWasPressed = false;
+        leftIndicatorWasPressed = false;
+        rightIndicatorWasPressed = false;
+        hazardWasPressed = false;
+        fogWasPressed = false;
+    }
+
+    /** Refreshes the live handler used by the physics client loop after config edits. */
+    public static void reloadActiveBindings() {
+        VehicleInputHandler handler = active;
+        if (handler != null) handler.reloadBindings();
     }
 
     public void tick(MinecraftClient client) {

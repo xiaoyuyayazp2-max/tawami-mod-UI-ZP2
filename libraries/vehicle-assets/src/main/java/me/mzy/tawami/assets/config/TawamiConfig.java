@@ -295,8 +295,8 @@ public final class TawamiConfig {
             collision = new Collision();
         }
         if (!Double.isFinite(collision.softness)
-                || collision.softness < 0.5
-                || collision.softness > 2.0) {
+                || collision.softness < 0.2
+                || collision.softness > 6.0) {
             collision.softness = 1.0;
         }
         if (!Double.isFinite(collision.relaxation)

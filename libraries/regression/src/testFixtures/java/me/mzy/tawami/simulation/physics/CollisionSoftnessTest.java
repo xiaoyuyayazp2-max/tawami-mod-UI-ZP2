@@ -11,10 +11,12 @@ class CollisionSoftnessTest {
     void softnessClampsAndDefaultsToAuthoredBeamResponse() {
         SoftBodyVehicle vehicle = new SoftBodyVehicle(null);
         assertEquals(1.0f, vehicle.collisionSoftness());
-        vehicle.setCollisionSoftness(2.5f);
-        assertEquals(2.0f, vehicle.collisionSoftness());
+        vehicle.setCollisionSoftness(8.0f);
+        assertEquals(6.0f, vehicle.collisionSoftness());
         vehicle.setCollisionSoftness(0.1f);
-        assertEquals(0.5f, vehicle.collisionSoftness());
+        assertEquals(0.2f, vehicle.collisionSoftness());
+        vehicle.setCollisionSoftness(2.5f);
+        assertEquals(2.5f, vehicle.collisionSoftness());
         vehicle.setCollisionSoftness(Float.NaN);
         assertEquals(1.0f, vehicle.collisionSoftness());
         vehicle.setCollisionSoftness(1.5f);

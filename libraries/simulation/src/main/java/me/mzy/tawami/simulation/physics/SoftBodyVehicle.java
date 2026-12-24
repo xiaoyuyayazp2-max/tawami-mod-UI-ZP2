@@ -26,9 +26,11 @@ public class SoftBodyVehicle {
     /**
      * User-tunable collision softness range. 1.0 keeps the authored BeamNG
      * beam response; values above 1.0 crumple more easily, below 1.0 stiffen.
+     * The wide 0.2x - 6.0x span makes the difference clearly visible on impact
+     * while leaving elastic spring/damper and suspension behaviour untouched.
      */
-    public static final float COLLISION_SOFTNESS_MIN = 0.5f;
-    public static final float COLLISION_SOFTNESS_MAX = 2.0f;
+    public static final float COLLISION_SOFTNESS_MIN = 0.2f;
+    public static final float COLLISION_SOFTNESS_MAX = 6.0f;
     public static final float COLLISION_SOFTNESS_DEFAULT = 1.0f;
     private volatile float collisionSoftness = COLLISION_SOFTNESS_DEFAULT;
     final int brakeInputSignalId;

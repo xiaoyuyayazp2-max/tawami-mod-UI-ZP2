@@ -19,8 +19,10 @@ import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.gui.widget.ButtonWidget;
 import net.minecraft.client.gui.widget.SliderWidget;
 import net.minecraft.client.gui.widget.TextFieldWidget;
+import net.minecraft.client.util.InputUtil;
 import net.minecraft.text.Text;
 import net.minecraft.util.Identifier;
+import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -68,6 +70,7 @@ public final class TawamiMenuScreen extends Screen {
         VEHICLE("Vehicle", "车辆"),
         LIGHTS("Lights", "灯光"),
         DEBUG("Debug", "调试"),
+        KEYBINDS("Keys", "键位"),
         SETTINGS("Settings", "设置");
 
         final String en;
@@ -130,6 +133,33 @@ public final class TawamiMenuScreen extends Screen {
     private double mouseXCache = -1;
     private double mouseYCache = -1;
 
+    // Keybinding editor state (-1 = not capturing a key)
+    private int keybindCapture = -1;
+    private static final int KEY_ROW_HEIGHT = 28;
+    private static final int KEY_ROWS_PER_COLUMN = 9;
+    private static final List<KeyRow> KEY_ROWS = List.of(
+            new KeyRow("Steer left", "向左转向", "steering", true, -1.0),
+            new KeyRow("Steer right", "向右转向", "steering", true, 1.0),
+            new KeyRow("Throttle", "油门", "throttle", true, 1.0),
+            new KeyRow("Brake", "刹车", "brake", true, 1.0),
+            new KeyRow("Clutch", "离合", "clutch", true, 1.0),
+            new KeyRow("Starter", "启动发动机", "starter", false, 0.0),
+            new KeyRow("Shift up", "升挡", "shiftUp", false, 0.0),
+            new KeyRow("Shift down", "降挡", "shiftDown", false, 0.0),
+            new KeyRow("Exit vehicle", "下车", "exitVehicle", false, 0.0),
+            new KeyRow("Sport / Manual", "运动/手动模式", "shiftModeToggle", false, 0.0),
+            new KeyRow("Auto clutch", "自动离合", "autoClutchToggle", false, 0.0),
+            new KeyRow("Range box", "副变速箱", "rangeBoxToggle", false, 0.0),
+            new KeyRow("Reset vehicle", "重置车辆", "resetVehicle", false, 0.0),
+            new KeyRow("Headlights", "大灯", "headlightToggle", false, 0.0),
+            new KeyRow("Left indicator", "左转向灯", "leftIndicator", false, 0.0),
+            new KeyRow("Right indicator", "右转向灯", "rightIndicator", false, 0.0),
+            new KeyRow("Hazard lights", "双闪", "hazardToggle", false, 0.0),
+            new KeyRow("Fog lights", "雾灯", "fogToggle", false, 0.0));
+
+    private record KeyRow(String en, String zh, String field, boolean axis, double axisValue) {
+    }
+
     public TawamiMenuScreen(VehicleCatalog catalog) {
         super(Text.empty());
         this.catalog = catalog;
@@ -145,10 +175,13 @@ public final class TawamiMenuScreen extends Screen {
     @Override
     protected void init() {
         chinese = isChineseLanguage();
-        int panelHeight = page == Page.SPAWN ? Math.min(440, this.height - 30) : 248;
-        contentWidth = page == Page.SPAWN
-                ? Math.min(780, this.width - 30)
-                : Math.min(420, Math.max(220, this.width - 12));
+        boolean tallPanel = page == Page.SPAWN || page == Page.KEYBINDS;
+        int panelHeight = tallPanel ? Math.min(440, this.height - 30) : 248;
+        contentWidth = switch (page) {
+            case SPAWN -> Math.min(780, this.width - 30);
+            case KEYBINDS -> Math.min(640, this.width - 30);
+            default -> Math.min(480, Math.max(260, this.width - 12));
+        };
         left = (this.width - contentWidth) / 2;
         top = Math.max(4, (this.height - panelHeight) / 2);
         contentTop = top + 44;
@@ -161,6 +194,7 @@ public final class TawamiMenuScreen extends Screen {
             case VEHICLE -> buildVehiclePage();
             case LIGHTS -> buildLightsPage();
             case DEBUG -> buildDebugPage();
+            case KEYBINDS -> { } // drawn by hand in render
             case SETTINGS -> buildSettingsPage();
         }
     }
@@ -202,6 +236,7 @@ public final class TawamiMenuScreen extends Screen {
                         page = tab;
                         searchFocused = false;
                         hexFocused = false;
+                        keybindCapture = -1;
                         rebuild();
                     }).dimensions(x, top + 15, width - 1, ROW_HEIGHT).build();
             button.active = tab != page;
@@ -269,12 +304,12 @@ public final class TawamiMenuScreen extends Screen {
         }));
         y += ROW_STEP;
 
-        addButton(t("Hard 0.75x", "更硬 0.75x"), left, y, third, ROW_HEIGHT, true,
-                () -> applyTuningPreset(0.75f));
+        addButton(t("Rigid 0.25x", "极硬 0.25x"), left, y, third, ROW_HEIGHT, true,
+                () -> applyTuningPreset(0.25f));
         addButton("BeamNG 1.0x", left + third + 4, y, third, ROW_HEIGHT, true,
                 () -> applyTuningPreset(1.0f));
-        addButton(t("Soft 1.5x", "更软 1.5x"), left + (third + 4) * 2, y, contentWidth - (third + 4) * 2,
-                ROW_HEIGHT, true, () -> applyTuningPreset(1.5f));
+        addButton(t("Soft 3.0x", "极软 3.0x"), left + (third + 4) * 2, y, contentWidth - (third + 4) * 2,
+                ROW_HEIGHT, true, () -> applyTuningPreset(3.0f));
         y += ROW_STEP;
 
         List<SoftBodyVehicle.LatchHandle> latches = hasVehicle ? vehicle.latchHandles() : List.of();
@@ -447,6 +482,237 @@ public final class TawamiMenuScreen extends Screen {
         });
     }
 
+    // ---- Keybinding editor ---------------------------------------------
+
+    private int keybindColumnWidth() {
+        return (contentWidth - 24) / 2;
+    }
+
+    private int keybindRowX(int rowIndex) {
+        int column = rowIndex / KEY_ROWS_PER_COLUMN;
+        return left + 8 + column * (keybindColumnWidth() + 8);
+    }
+
+    private int keybindRowY(int rowIndex) {
+        return contentTop + (rowIndex % KEY_ROWS_PER_COLUMN) * KEY_ROW_HEIGHT;
+    }
+
+    private int keybindResetY() {
+        return contentTop + KEY_ROWS_PER_COLUMN * KEY_ROW_HEIGHT + 8;
+    }
+
+    private void renderKeybinds(DrawContext context) {
+        int rowW = keybindColumnWidth();
+        for (int i = 0; i < KEY_ROWS.size(); i++) {
+            KeyRow row = KEY_ROWS.get(i);
+            int x = keybindRowX(i);
+            int y = keybindRowY(i);
+            boolean capturing = keybindCapture == i;
+            context.fill(x, y, x + rowW, y + KEY_ROW_HEIGHT - 4, capturing ? SELECTED : PANEL);
+            context.drawBorder(x, y, rowW, KEY_ROW_HEIGHT - 4, capturing ? ACCENT : PANEL_BORDER);
+            String label = t(row.en(), row.zh());
+            String key = capturing
+                    ? t("Press key...", "按下按键...")
+                    : keyDisplayName(currentKey(row));
+            int keyW = textRenderer.getWidth(key);
+            context.drawTextWithShadow(textRenderer, label, x + 6, y + 7, TEXT);
+            context.drawTextWithShadow(textRenderer, key, x + rowW - keyW - 6, y + 7,
+                    capturing ? ACCENT : (key.equals("\u2014") ? MUTED : OK));
+        }
+        drawButton(context, left + 8, keybindResetY(), contentWidth - 16, ROW_HEIGHT,
+                t("Reset all keybinds", "恢复全部默认键位"), mouseXCache, mouseYCache, true);
+    }
+
+    private static String firstKey(TawamiConfig.KeyBinding binding) {
+        return binding == null || binding.keys == null || binding.keys.isEmpty()
+                ? null : binding.keys.get(0);
+    }
+
+    private static String firstAxisKey(TawamiConfig.AxisBinding binding, double value) {
+        if (binding == null || binding.keys == null) return null;
+        for (TawamiConfig.AxisKey key : binding.keys) {
+            if (key != null && Double.compare(key.value, value) == 0) return key.key;
+        }
+        return null;
+    }
+
+    private static String currentKey(KeyRow row) {
+        return currentKey(TawamiConfigManager.get().input, row);
+    }
+
+    private static String currentKey(TawamiConfig.Input in, KeyRow row) {
+        return switch (row.field()) {
+            case "steering" -> firstAxisKey(in.steering, row.axisValue());
+            case "throttle" -> firstAxisKey(in.throttle, row.axisValue());
+            case "brake" -> firstAxisKey(in.brake, row.axisValue());
+            case "clutch" -> firstAxisKey(in.clutch, row.axisValue());
+            case "starter" -> firstKey(in.starter);
+            case "shiftUp" -> firstKey(in.shiftUp);
+            case "shiftDown" -> firstKey(in.shiftDown);
+            case "exitVehicle" -> firstKey(in.exitVehicle);
+            case "shiftModeToggle" -> firstKey(in.shiftModeToggle);
+            case "autoClutchToggle" -> firstKey(in.autoClutchToggle);
+            case "rangeBoxToggle" -> firstKey(in.rangeBoxToggle);
+            case "resetVehicle" -> firstKey(in.resetVehicle);
+            case "headlightToggle" -> firstKey(in.headlightToggle);
+            case "leftIndicator" -> firstKey(in.leftIndicator);
+            case "rightIndicator" -> firstKey(in.rightIndicator);
+            case "hazardToggle" -> firstKey(in.hazardToggle);
+            case "fogToggle" -> firstKey(in.fogToggle);
+            default -> null;
+        };
+    }
+
+    private static String keyDisplayName(String translationKey) {
+        if (translationKey == null || translationKey.isBlank()) return "\u2014";
+        try {
+            InputUtil.Key key = InputUtil.fromTranslationKey(translationKey);
+            return Text.translatable(key.getTranslationKey()).getString();
+        } catch (Exception ignored) {
+            return translationKey;
+        }
+    }
+
+    private static TawamiConfig.KeyBinding ensureKeyBinding(TawamiConfig.Input in, String field) {
+        TawamiConfig.KeyBinding binding = switch (field) {
+            case "starter" -> in.starter;
+            case "shiftUp" -> in.shiftUp;
+            case "shiftDown" -> in.shiftDown;
+            case "exitVehicle" -> in.exitVehicle;
+            case "shiftModeToggle" -> in.shiftModeToggle;
+            case "autoClutchToggle" -> in.autoClutchToggle;
+            case "rangeBoxToggle" -> in.rangeBoxToggle;
+            case "resetVehicle" -> in.resetVehicle;
+            case "headlightToggle" -> in.headlightToggle;
+            case "leftIndicator" -> in.leftIndicator;
+            case "rightIndicator" -> in.rightIndicator;
+            case "hazardToggle" -> in.hazardToggle;
+            case "fogToggle" -> in.fogToggle;
+            default -> null;
+        };
+        if (binding == null) {
+            binding = new TawamiConfig.KeyBinding();
+            switch (field) {
+                case "starter" -> in.starter = binding;
+                case "shiftUp" -> in.shiftUp = binding;
+                case "shiftDown" -> in.shiftDown = binding;
+                case "exitVehicle" -> in.exitVehicle = binding;
+                case "shiftModeToggle" -> in.shiftModeToggle = binding;
+                case "autoClutchToggle" -> in.autoClutchToggle = binding;
+                case "rangeBoxToggle" -> in.rangeBoxToggle = binding;
+                case "resetVehicle" -> in.resetVehicle = binding;
+                case "headlightToggle" -> in.headlightToggle = binding;
+                case "leftIndicator" -> in.leftIndicator = binding;
+                case "rightIndicator" -> in.rightIndicator = binding;
+                case "hazardToggle" -> in.hazardToggle = binding;
+                case "fogToggle" -> in.fogToggle = binding;
+                default -> throw new IllegalArgumentException("Unknown key binding: " + field);
+            }
+        }
+        return binding;
+    }
+
+    private static TawamiConfig.AxisBinding ensureAxisBinding(TawamiConfig.Input in, String field) {
+        TawamiConfig.AxisBinding binding = switch (field) {
+            case "steering" -> in.steering;
+            case "throttle" -> in.throttle;
+            case "brake" -> in.brake;
+            case "clutch" -> in.clutch;
+            default -> null;
+        };
+        if (binding == null) {
+            binding = new TawamiConfig.AxisBinding();
+            switch (field) {
+                case "steering" -> in.steering = binding;
+                case "throttle" -> in.throttle = binding;
+                case "brake" -> in.brake = binding;
+                case "clutch" -> in.clutch = binding;
+                default -> throw new IllegalArgumentException("Unknown axis binding: " + field);
+            }
+        }
+        return binding;
+    }
+
+    private void assignKey(KeyRow row, String translationKey) {
+        TawamiConfig.Input in = TawamiConfigManager.get().input;
+        if (row.axis()) {
+            TawamiConfig.AxisBinding binding = ensureAxisBinding(in, row.field());
+            if ("steering".equals(row.field())) {
+                if (binding.keys == null) binding.keys = new ArrayList<>();
+                TawamiConfig.AxisKey entry = null;
+                for (TawamiConfig.AxisKey key : binding.keys) {
+                    if (key != null && Double.compare(key.value, row.axisValue()) == 0) {
+                        entry = key;
+                        break;
+                    }
+                }
+                if (entry == null) {
+                    entry = new TawamiConfig.AxisKey();
+                    entry.value = row.axisValue();
+                    binding.keys.add(entry);
+                }
+                entry.key = translationKey;
+            } else {
+                binding.keys = new ArrayList<>(List.of(
+                        new TawamiConfig.AxisKey(translationKey, row.axisValue())));
+            }
+        } else {
+            ensureKeyBinding(in, row.field()).keys = new ArrayList<>(List.of(translationKey));
+        }
+        persistKeybinds();
+    }
+
+    private void persistKeybinds() {
+        TawamiConfigManager.save();
+        VehicleInputHandler.reloadActiveBindings();
+    }
+
+    private void resetKeybinds() {
+        TawamiConfig.Input defaults = TawamiConfig.Input.defaults();
+        TawamiConfig.Input current = TawamiConfigManager.get().input;
+        current.exitVehicle = copyBinding(defaults.exitVehicle);
+        current.starter = copyBinding(defaults.starter);
+        current.shiftUp = copyBinding(defaults.shiftUp);
+        current.shiftDown = copyBinding(defaults.shiftDown);
+        current.shiftModeToggle = copyBinding(defaults.shiftModeToggle);
+        current.autoClutchToggle = copyBinding(defaults.autoClutchToggle);
+        current.rangeBoxToggle = copyBinding(defaults.rangeBoxToggle);
+        current.resetVehicle = copyBinding(defaults.resetVehicle);
+        current.headlightToggle = copyBinding(defaults.headlightToggle);
+        current.leftIndicator = copyBinding(defaults.leftIndicator);
+        current.rightIndicator = copyBinding(defaults.rightIndicator);
+        current.hazardToggle = copyBinding(defaults.hazardToggle);
+        current.fogToggle = copyBinding(defaults.fogToggle);
+        current.steering = copyAxis(defaults.steering);
+        current.throttle = copyAxis(defaults.throttle);
+        current.brake = copyAxis(defaults.brake);
+        current.clutch = copyAxis(defaults.clutch);
+        persistKeybinds();
+        setStatus(t("Keybinds restored to defaults", "键位已恢复默认"), false);
+        rebuild();
+    }
+
+    private static TawamiConfig.KeyBinding copyBinding(TawamiConfig.KeyBinding src) {
+        if (src == null) return null;
+        TawamiConfig.KeyBinding copy = new TawamiConfig.KeyBinding();
+        copy.keys = src.keys == null ? null : new ArrayList<>(src.keys);
+        return copy;
+    }
+
+    private static TawamiConfig.AxisBinding copyAxis(TawamiConfig.AxisBinding src) {
+        if (src == null) return null;
+        TawamiConfig.AxisBinding copy = new TawamiConfig.AxisBinding();
+        copy.riseTime = src.riseTime;
+        copy.fallTime = src.fallTime;
+        if (src.keys != null) {
+            copy.keys = new ArrayList<>();
+            for (TawamiConfig.AxisKey key : src.keys) {
+                copy.keys.add(new TawamiConfig.AxisKey(key.key, key.value));
+            }
+        }
+        return copy;
+    }
+
     @Override
     public void render(DrawContext context, int mouseX, int mouseY, float delta) {
         mouseXCache = mouseX;
@@ -457,6 +723,8 @@ public final class TawamiMenuScreen extends Screen {
 
         if (page == Page.SPAWN) {
             renderSpawnGrid(context, mouseX, mouseY);
+        } else if (page == Page.KEYBINDS) {
+            renderKeybinds(context);
         }
 
         if (page == Page.VEHICLE || page == Page.LIGHTS) {
@@ -480,6 +748,14 @@ public final class TawamiMenuScreen extends Screen {
                     Text.literal(t("Collision softness: crash crumple only, suspension springs unchanged, higher = softer",
                             "碰撞软硬：仅影响碰撞溃缩，不改变悬挂弹簧，越高越易变形")),
                     this.width / 2, statusY - 12, MUTED);
+        } else if (page == Page.KEYBINDS) {
+            context.drawCenteredTextWithShadow(textRenderer,
+                    Text.literal(keybindCapture >= 0
+                            ? t("Press a key (Esc cancel, Backspace restore default)",
+                                    "请按下按键（Esc 取消，Backspace 恢复该项默认）")
+                            : t("Click a row to rebind; changes apply immediately and save to config/tawami.json",
+                                    "点击任意一行改键；即时生效并保存到 config/tawami.json")),
+                    this.width / 2, statusY - 12, keybindCapture >= 0 ? ACCENT : MUTED);
         } else if (page == Page.SETTINGS) {
             context.drawCenteredTextWithShadow(textRenderer,
                     Text.literal(t("Settings save to config/tawami.json when this screen closes",
@@ -677,6 +953,29 @@ public final class TawamiMenuScreen extends Screen {
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        if (page == Page.KEYBINDS) {
+            if (button != 0 || mouseY < contentTop) {
+                return super.mouseClicked(mouseX, mouseY, button);
+            }
+            if (mouseX >= left + 8 && mouseX <= left + contentWidth - 8
+                    && mouseY >= keybindResetY() && mouseY <= keybindResetY() + ROW_HEIGHT) {
+                keybindCapture = -1;
+                resetKeybinds();
+                return true;
+            }
+            int rowW = keybindColumnWidth();
+            for (int i = 0; i < KEY_ROWS.size(); i++) {
+                int x = keybindRowX(i);
+                int y = keybindRowY(i);
+                if (mouseX >= x && mouseX <= x + rowW
+                        && mouseY >= y && mouseY <= y + KEY_ROW_HEIGHT - 4) {
+                    keybindCapture = i;
+                    return true;
+                }
+            }
+            keybindCapture = -1;
+            return false;
+        }
         if (page != Page.SPAWN) {
             return super.mouseClicked(mouseX, mouseY, button);
         }
@@ -796,6 +1095,7 @@ public final class TawamiMenuScreen extends Screen {
 
     @Override
     public boolean charTyped(char chr, int modifiers) {
+        if (page == Page.KEYBINDS && keybindCapture >= 0) return true;
         if (page == Page.SPAWN) {
             if (searchFocused && (chr == ' ' || !Character.isISOControl(chr))) {
                 query += chr;
@@ -812,6 +1112,31 @@ public final class TawamiMenuScreen extends Screen {
 
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if (page == Page.KEYBINDS && keybindCapture >= 0) {
+            KeyRow row = KEY_ROWS.get(keybindCapture);
+            if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
+                keybindCapture = -1;
+                setStatus(t("Key capture cancelled", "已取消改键"), false);
+                return true;
+            }
+            if (keyCode == GLFW.GLFW_KEY_BACKSPACE) {
+                String defaultKey = currentKey(TawamiConfig.Input.defaults(), row);
+                if (defaultKey != null) assignKey(row, defaultKey);
+                setStatus(t("Restored default for ", "已恢复该项默认：") + t(row.en(), row.zh()), false);
+                keybindCapture = -1;
+                rebuild();
+                return true;
+            }
+            InputUtil.Key pressed = InputUtil.fromKeyCode(keyCode, scanCode);
+            if (pressed != null) {
+                assignKey(row, pressed.getTranslationKey());
+                setStatus(t("Bound ", "已绑定 ") + t(row.en(), row.zh()) + ": "
+                        + keyDisplayName(pressed.getTranslationKey()), false);
+                keybindCapture = -1;
+                rebuild();
+                return true;
+            }
+        }
         if (page == Page.SPAWN) {
             if (searchFocused && keyCode == 259 /* backspace */ && !query.isEmpty()) {
                 query = query.substring(0, query.length() - 1);
