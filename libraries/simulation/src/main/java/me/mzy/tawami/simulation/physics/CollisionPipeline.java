@@ -26,8 +26,6 @@ public final class CollisionPipeline {
     static final float SOFT_CONTACT_THICKNESS = 0.025f;
     static final double SOFT_BROADPHASE_MARGIN = SOFT_CONTACT_THICKNESS + PhysicsWorld.KINDA_SMALL_NUMBER;
     private static final float SOFT_CONTACT_BARYCENTRIC_TOLERANCE = 0.01f;
-    /** Maximum per-step rise treated as a climbable micro-step (invisible half-slab ramps). */
-    private static final double STEP_CLIMB_HEIGHT = 0.10;
     static final int NARROW_STAT_BITS = 21;
     static final long NARROW_STAT_MASK = (1L << NARROW_STAT_BITS) - 1L;
 
@@ -1010,13 +1008,15 @@ public final class CollisionPipeline {
                 boolean hitZ = snapshot.isSolid(oldWorldX, oldWorldY, worldZ);
 
                 // A finely stepped ramp must lift the node vertically rather than
-                // bounce it back horizontally like a wall. Only rises smaller than
-                // STEP_CLIMB_HEIGHT qualify, so full-height blocks stay solid walls.
+                // bounce it back horizontally like a wall. The climb limit comes
+                // from the configured max climb height, so taller blocks stay walls
+                // until the player raises that limit.
                 if ((hitX || hitZ) && !hitY) {
                     double stepTop = snapshot.surfaceTop(
                             worldX, worldZ, oldWorldY - 0.05, worldY + 0.02);
                     double rise = stepTop - oldWorldY;
-                    if (!Double.isNaN(stepTop) && rise > 0.0 && rise <= STEP_CLIMB_HEIGHT) {
+                    double climbLimit = snapshot.stepClimbHeight();
+                    if (!Double.isNaN(stepTop) && rise > 0.0 && rise <= climbLimit) {
                         nodes.posY[i] = (float) (stepTop - entityY + 0.001);
                         if (nodes.velY[i] < 0.0f) nodes.velY[i] = 0.0f;
                         continue;

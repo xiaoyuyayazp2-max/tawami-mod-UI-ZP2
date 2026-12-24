@@ -22,6 +22,10 @@ public final class TawamiConfigManager {
         return loaded;
     }
 
+    public static boolean isInitialized() {
+        return current != null;
+    }
+
     public static TawamiConfig get() {
         TawamiConfig config = current;
         if (config == null) {

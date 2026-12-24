@@ -20,12 +20,30 @@ public class VoxelSnapshot {
 
     // 使用无装箱的基本类型 Map
     private final Long2ObjectMap<VoxelCell> cache = new Long2ObjectOpenHashMap<>();
+    private volatile double stepClimbHeight = 0.10;
 
     private static final VoxelCell CELL_AIR = new VoxelCell(TYPE_AIR, null);
     private static final VoxelCell CELL_FULL = new VoxelCell(TYPE_FULL, null);
 
     public void clear() {
         cache.clear();
+    }
+
+    /** Maximum per-step vertical rise the collision solver treats as a climbable step. */
+    public void setStepClimbHeight(double height) {
+        if (Double.isFinite(height) && height >= 0.0 && height <= 3.0) {
+            stepClimbHeight = height;
+        }
+    }
+
+    public double stepClimbHeight() {
+        return stepClimbHeight;
+    }
+
+    /** True when an invisible ramp may occupy this cell (uncached or cached as air). */
+    public boolean canWriteRamp(long posLong) {
+        VoxelCell cell = cache.get(posLong);
+        return cell == null || cell.type == TYPE_AIR;
     }
 
     public boolean hasCache(long posLong) {

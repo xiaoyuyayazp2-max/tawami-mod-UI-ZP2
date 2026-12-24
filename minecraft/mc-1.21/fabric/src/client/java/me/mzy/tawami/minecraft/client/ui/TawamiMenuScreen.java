@@ -177,7 +177,7 @@ public final class TawamiMenuScreen extends Screen {
         chinese = isChineseLanguage();
         boolean tallPanel = page == Page.SPAWN || page == Page.KEYBINDS;
         int panelHeight = tallPanel ? Math.min(440, this.height - 30)
-                : (page == Page.SETTINGS ? Math.min(280, this.height - 30) : 248);
+                : (page == Page.SETTINGS ? Math.min(320, this.height - 30) : 248);
         contentWidth = switch (page) {
             case SPAWN -> Math.min(780, this.width - 30);
             case KEYBINDS -> Math.min(640, this.width - 30);
@@ -488,6 +488,30 @@ public final class TawamiMenuScreen extends Screen {
             ClientVehicleManager.clearFailureBlacklist();
             setStatus(t("Failed-vehicle blacklist cleared", "已清除加载失败车辆记录"), true);
         });
+        y += ROW_STEP;
+
+        TawamiConfig.Collision collision = config.collision;
+        addDrawableChild(new ValueSlider(left, y, contentWidth, ROW_HEIGHT, 5.0f, 35.0f,
+                (float) Math.max(5.0, Math.min(35.0, collision.rampAngleDeg)),
+                t("Ramp Angle", "斜坡角度"), "%.0f\u00B0", value -> {
+            TawamiConfigManager.get().collision.rampAngleDeg = value;
+        }));
+        y += ROW_STEP;
+
+        addDrawableChild(new ValueSlider(left, y, contentWidth, ROW_HEIGHT, 0.25f, 3.0f,
+                (float) Math.max(0.25, Math.min(3.0, collision.maxClimbBlocks)),
+                t("Max Climb", "最高翻越格数"), t("%.2f blocks", "%.2f \u683C"), value -> {
+            TawamiConfigManager.get().collision.maxClimbBlocks = value;
+        }));
+        y += ROW_STEP;
+
+        addButton(t("Reset Ramp Settings", "重置斜坡设置"), left, y, contentWidth, ROW_HEIGHT, true, () -> {
+            TawamiConfig.Collision current = TawamiConfigManager.get().collision;
+            current.rampAngleDeg = 15.0;
+            current.maxClimbBlocks = 0.5;
+            setStatus(t("Ramp settings reset", "斜坡设置已重置"), false);
+            rebuild();
+        });
     }
 
     // ---- Keybinding editor ---------------------------------------------
@@ -765,6 +789,10 @@ public final class TawamiMenuScreen extends Screen {
                                     "点击任意一行改键；即时生效并保存到 config/tawami.json")),
                     this.width / 2, statusY - 12, keybindCapture >= 0 ? ACCENT : MUTED);
         } else if (page == Page.SETTINGS) {
+            context.drawCenteredTextWithShadow(textRenderer,
+                    Text.literal(t("Ramp affects vehicle nodes only; smaller angle = gentler, longer slope",
+                            "斜坡仅对车辆节点生效；角度越小坡越缓越长")),
+                    this.width / 2, statusY - 24, MUTED);
             context.drawCenteredTextWithShadow(textRenderer,
                     Text.literal(t("Settings save to config/tawami.json when this screen closes",
                             "关闭本界面时自动保存到 config/tawami.json")),

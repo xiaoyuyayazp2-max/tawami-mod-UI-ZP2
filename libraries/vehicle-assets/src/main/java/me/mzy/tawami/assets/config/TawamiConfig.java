@@ -68,6 +68,10 @@ public final class TawamiConfig {
         public double relaxation = 1.0;
         /** Global plastic deformation relaxation per substep; 1.0 is authored default. */
         public double plasticRelaxation = 1.0;
+        /** Invisible vehicle-only ramp angle in degrees (smaller = gentler, longer ramp). */
+        public double rampAngleDeg = 15.0;
+        /** Maximum vertical climb per step in blocks for vehicle nodes. */
+        public double maxClimbBlocks = 0.5;
     }
 
     /**
@@ -308,6 +312,16 @@ public final class TawamiConfig {
                 || collision.plasticRelaxation < 0.05
                 || collision.plasticRelaxation > 1.0) {
             collision.plasticRelaxation = 1.0;
+        }
+        if (!Double.isFinite(collision.rampAngleDeg)
+                || collision.rampAngleDeg < 5.0
+                || collision.rampAngleDeg > 35.0) {
+            collision.rampAngleDeg = 15.0;
+        }
+        if (!Double.isFinite(collision.maxClimbBlocks)
+                || collision.maxClimbBlocks < 0.25
+                || collision.maxClimbBlocks > 3.0) {
+            collision.maxClimbBlocks = 0.5;
         }
         vehicleCache.sleepingMemoryMiB = Math.max(0, vehicleCache.sleepingMemoryMiB);
         if (!Double.isFinite(vehicleCache.heapHighWatermark)

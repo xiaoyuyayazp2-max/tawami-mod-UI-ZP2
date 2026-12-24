@@ -1,7 +1,9 @@
 package me.mzy.tawami.minecraft.client.minecraft;
 
 import java.util.List;
+import me.mzy.tawami.assets.config.TawamiConfig;
 import me.mzy.tawami.minecraft.client.ClientVehicleManager;
+import me.mzy.tawami.minecraft.client.config.TawamiConfigManager;
 import me.mzy.tawami.minecraft.entity.PhysicsVehicleEntity;
 import me.mzy.tawami.minecraft.network.VehicleNodePayload;
 import me.mzy.tawami.simulation.physics.*;
@@ -25,6 +27,11 @@ public final class MinecraftPhysicsHost implements PhysicsStepHost {
     private int nodeSyncCounter;
 
     @Override public void capture(List<SoftBodyVehicle> vehicles, VoxelSnapshot terrain, double dt) {
+        if (TawamiConfigManager.isInitialized()) {
+            TawamiConfig.Collision collision = TawamiConfigManager.get().collision;
+            terrain.setStepClimbHeight(collision.maxClimbBlocks);
+            MinecraftVoxelSampler.configure(collision.rampAngleDeg);
+        }
         var world = MinecraftClient.getInstance().world;
         for (SoftBodyVehicle vehicle : vehicles) {
             var entity = ClientVehicleManager.entityFor(vehicle);

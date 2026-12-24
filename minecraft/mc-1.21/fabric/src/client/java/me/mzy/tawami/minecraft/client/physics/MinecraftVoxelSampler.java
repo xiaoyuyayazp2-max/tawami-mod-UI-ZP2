@@ -1,6 +1,7 @@
 package me.mzy.tawami.minecraft.client.physics;
 
 import me.mzy.tawami.simulation.physics.SoftBodyVehicle;
+import me.mzy.tawami.simulation.physics.VoxelRampGeometry;
 import me.mzy.tawami.simulation.physics.VoxelSnapshot;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
@@ -19,7 +20,7 @@ import java.util.List;
  * the rendered world keep seeing the original vanilla blocks.
  */
 public final class MinecraftVoxelSampler implements SoftBodyVehicle.VoxelBlockSampler {
-    private static final int RAMP_SEGMENTS = 8;
+    private static volatile double rampAngleDeg = VoxelRampGeometry.DEFAULT_ANGLE_DEG;
     private static final double EPS = 0.01;
     private static final double STEP_MIN_HEIGHT = 0.40;
     private static final double STEP_MAX_HEIGHT = 0.55;
@@ -29,6 +30,15 @@ public final class MinecraftVoxelSampler implements SoftBodyVehicle.VoxelBlockSa
     private World world;
     private VoxelSnapshot snapshot;
     private BlockPos.Mutable mutablePos;
+
+    /** Configures the invisible ramp slope in degrees (smaller = gentler). */
+    public static void configure(double angleDeg) {
+        rampAngleDeg = VoxelRampGeometry.clampAngle(angleDeg);
+    }
+
+    public static double rampAngleDeg() {
+        return rampAngleDeg;
+    }
 
     public void capture(World world, SoftBodyVehicle vehicle, VoxelSnapshot snapshot,
                         BlockPos.Mutable mutablePos, double dt) {
@@ -92,9 +102,14 @@ public final class MinecraftVoxelSampler implements SoftBodyVehicle.VoxelBlockSa
         return 0.0;
     }
 
-    /** Builds stepped AABBs descending from {@code height} to 0 toward each lower solid neighbour. */
+    /**
+     * Builds stepped AABBs descending from {@code height} to 0 toward each lower
+     * solid neighbour. With a gentler configured angle the ramp extends across
+     * neighbouring air cells, which are cached into the vehicle-only snapshot as
+     * well; the vanilla world and player collision remain untouched.
+     */
     private float[] buildRampAabbs(int x, int y, int z, double height) {
-        List<float[]> segments = new ArrayList<>();
+        List<float[]> ownSegments = new ArrayList<>();
         for (int[] dir : DIRECTIONS) {
             int dx = dir[0];
             int dz = dir[1];
@@ -103,34 +118,37 @@ public final class MinecraftVoxelSampler implements SoftBodyVehicle.VoxelBlockSa
             if (isObstructed(nx, y, nz)) continue;
             if (!isFullSupport(nx, y - 1, nz)) continue;
 
-            for (int i = 0; i < RAMP_SEGMENTS; i++) {
-                double t0 = (double) i / RAMP_SEGMENTS;
-                double t1 = (double) (i + 1) / RAMP_SEGMENTS;
-                float top = (float) (height * (1.0 - t0));
-                float x0, x1, z0, z1;
-                if (dx != 0) {
-                    x0 = (float) (dx > 0 ? t0 : 1.0 - t1);
-                    x1 = (float) (dx > 0 ? t1 : 1.0 - t0);
-                    z0 = 0.0f;
-                    z1 = 1.0f;
-                } else {
-                    z0 = (float) (dz > 0 ? t0 : 1.0 - t1);
-                    z1 = (float) (dz > 0 ? t1 : 1.0 - t0);
-                    x0 = 0.0f;
-                    x1 = 1.0f;
-                }
-                segments.add(new float[]{x0, 0.0f, z0, x1, top, z1});
+            float[][] cells = VoxelRampGeometry.buildCells(height, rampAngleDeg, dx, dz);
+            appendSegments(ownSegments, cells[0]);
+            for (int k = 1; k < cells.length; k++) {
+                float[] extension = cells[k];
+                if (extension == null) break;
+                int cx = x + dx * k;
+                int cz = z + dz * k;
+                long cellPos = VoxelSnapshot.asLong(cx, y, cz);
+                if (!snapshot.canWriteRamp(cellPos)) break;
+                if (isObstructed(cx, y, cz)) break;
+                if (!isFullSupport(cx, y - 1, cz)) break;
+                snapshot.cacheBlock(cellPos, VoxelSnapshot.TYPE_COMPLEX, extension);
             }
         }
-        if (segments.isEmpty()) return null;
+        if (ownSegments.isEmpty()) return null;
 
-        float[] aabbs = new float[segments.size() * 6];
+        float[] aabbs = new float[ownSegments.size() * 6];
         int ptr = 0;
-        for (float[] segment : segments) {
+        for (float[] segment : ownSegments) {
             System.arraycopy(segment, 0, aabbs, ptr, 6);
             ptr += 6;
         }
         return aabbs;
+    }
+
+    private static void appendSegments(List<float[]> target, float[] packed) {
+        if (packed == null) return;
+        for (int i = 0; i < packed.length; i += 6) {
+            target.add(new float[]{packed[i], packed[i + 1], packed[i + 2],
+                    packed[i + 3], packed[i + 4], packed[i + 5]});
+        }
     }
 
     private boolean isObstructed(int x, int y, int z) {
