@@ -8,8 +8,9 @@ import net.minecraft.util.math.Box;
 import net.minecraft.util.shape.VoxelShape;
 import net.minecraft.world.World;
 
-import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Reads Minecraft collision shapes into the physics world's reusable voxel snapshot.
@@ -26,10 +27,26 @@ public final class MinecraftVoxelSampler implements SoftBodyVehicle.VoxelBlockSa
     private static final double STEP_MAX_HEIGHT = 0.55;
     private static final double MIN_STEP_FOOTPRINT = 0.45;
     private static final int[][] DIRECTIONS = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+    /** Minimum improvement before switching a slab's selected ramp faces (prevents per-frame flicker). */
+    private static final double DIRECTION_HYSTERESIS = 0.35;
 
     private World world;
     private VoxelSnapshot snapshot;
     private BlockPos.Mutable mutablePos;
+    private double vehicleX;
+    private double vehicleZ;
+    private long captureSeq;
+    private final Map<Long, RampSelection> rampSelections = new HashMap<>();
+
+    private static final class RampSelection {
+        final int dirMask;
+        final long seq;
+
+        RampSelection(int dirMask, long seq) {
+            this.dirMask = dirMask;
+            this.seq = seq;
+        }
+    }
 
     /** Configures the invisible ramp slope in degrees (smaller = gentler). */
     public static void configure(double angleDeg) {
@@ -45,6 +62,12 @@ public final class MinecraftVoxelSampler implements SoftBodyVehicle.VoxelBlockSa
         this.world = world;
         this.snapshot = snapshot;
         this.mutablePos = mutablePos;
+        this.vehicleX = vehicle.entityX;
+        this.vehicleZ = vehicle.entityZ;
+        this.captureSeq++;
+        if (captureSeq % 256 == 0) {
+            rampSelections.values().removeIf(s -> captureSeq - s.seq > 64);
+        }
         try {
             vehicle.scanVoxelSnapshot(dt, this);
         } finally {
@@ -104,23 +127,36 @@ public final class MinecraftVoxelSampler implements SoftBodyVehicle.VoxelBlockSa
     }
 
     /**
-     * Builds stepped AABBs descending from {@code height} to 0 toward each lower
-     * solid neighbour. With a gentler configured angle the ramp extends across
-     * neighbouring air cells, which are cached into the vehicle-only snapshot as
-     * well; the vanilla world and player collision remain untouched.
+     * Builds stepped AABBs descending from {@code height} toward the 1 or 2 faces
+     * closest to the vehicle. All four directions are checked for eligibility, but
+     * only the chosen faces receive a ramp; the remaining faces keep the full-height
+     * solid slab collision, avoiding crossed/overlapping slope surfaces.
+     * With a gentler configured angle the ramp extends across neighbouring air
+     * cells, which are cached into the vehicle-only snapshot as well; the vanilla
+     * world and player collision remain untouched.
      */
     private float[] buildRampAabbs(int x, int y, int z, double height) {
-        List<float[]> ownSegments = new ArrayList<>();
-        for (int[] dir : DIRECTIONS) {
-            int dx = dir[0];
-            int dz = dir[1];
-            int nx = x + dx;
-            int nz = z + dz;
+        int validMask = 0;
+        for (int i = 0; i < DIRECTIONS.length; i++) {
+            int nx = x + DIRECTIONS[i][0];
+            int nz = z + DIRECTIONS[i][1];
             if (isObstructed(nx, y, nz)) continue;
             if (!isFullSupport(nx, y - 1, nz)) continue;
+            validMask |= 1 << i;
+        }
+        if (validMask == 0) return null;
 
+        int dirMask = selectDirections(x, y, z,
+                vehicleX - (x + 0.5), vehicleZ - (z + 0.5), validMask);
+        float[] own = VoxelRampGeometry.buildOwnCell(height, rampAngleDeg, dirMask);
+        if (own == null) return null;
+
+        for (int i = 0; i < DIRECTIONS.length; i++) {
+            int bit = 1 << i;
+            if ((dirMask & bit) == 0) continue;
+            int dx = DIRECTIONS[i][0];
+            int dz = DIRECTIONS[i][1];
             float[][] cells = VoxelRampGeometry.buildCells(height, rampAngleDeg, dx, dz);
-            appendSegments(ownSegments, cells[0]);
             for (int k = 1; k < cells.length; k++) {
                 float[] extension = cells[k];
                 if (extension == null) break;
@@ -133,23 +169,25 @@ public final class MinecraftVoxelSampler implements SoftBodyVehicle.VoxelBlockSa
                 snapshot.cacheRampBlock(cellPos, extension);
             }
         }
-        if (ownSegments.isEmpty()) return null;
-
-        float[] aabbs = new float[ownSegments.size() * 6];
-        int ptr = 0;
-        for (float[] segment : ownSegments) {
-            System.arraycopy(segment, 0, aabbs, ptr, 6);
-            ptr += 6;
-        }
-        return aabbs;
+        return own;
     }
 
-    private static void appendSegments(List<float[]> target, float[] packed) {
-        if (packed == null) return;
-        for (int i = 0; i < packed.length; i += 6) {
-            target.add(new float[]{packed[i], packed[i + 1], packed[i + 2],
-                    packed[i + 3], packed[i + 4], packed[i + 5]});
+    /** Keeps the previously chosen faces until the vehicle clearly favours another direction. */
+    private int selectDirections(int x, int y, int z, double vx, double vz, int validMask) {
+        long key = VoxelSnapshot.asLong(x, y, z);
+        int fresh = VoxelRampGeometry.selectDirections(vx, vz, validMask);
+        RampSelection prev = rampSelections.get(key);
+        int chosen = fresh;
+        if (prev != null && prev.dirMask != 0 && (prev.dirMask & validMask) == prev.dirMask
+                && fresh != 0) {
+            double prevScore = VoxelRampGeometry.directionScore(vx, vz, prev.dirMask);
+            double freshScore = VoxelRampGeometry.directionScore(vx, vz, fresh);
+            if (freshScore - prevScore < DIRECTION_HYSTERESIS) {
+                chosen = prev.dirMask;
+            }
         }
+        rampSelections.put(key, new RampSelection(chosen, captureSeq));
+        return chosen;
     }
 
     private boolean isObstructed(int x, int y, int z) {

@@ -1,4 +1,4 @@
-> Note: ZP2 maintains its own independent version line starting at `0.3.0-zp2`. See [ZP2-CHANGELOG.md](ZP2-CHANGELOG.md) for ZP2 releases; the notes below are the upstream `alpha v0.2.2` baseline.
+> Note: ZP2 maintains its own independent version line starting at `0.3.0-zp2` (current `0.3.1-zp2`). See [ZP2-CHANGELOG.md](ZP2-CHANGELOG.md) for ZP2 releases; the notes below are the upstream `alpha v0.2.2` baseline.
 
 # Tawami `alpha v0.2.2` 更新日志 / Release Notes
 
