@@ -9,6 +9,7 @@ import me.mzy.tawami.minecraft.network.VehicleNodePayload;
 import me.mzy.tawami.simulation.physics.*;
 import me.mzy.tawami.assets.jbeam.*;
 import me.mzy.tawami.minecraft.client.physics.*;
+import me.mzy.tawami.minecraft.client.render.RampDebugRenderer;
 import me.mzy.tawami.minecraft.network.VehicleSyncPayload;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.MinecraftClient;
@@ -39,6 +40,7 @@ public final class MinecraftPhysicsHost implements PhysicsStepHost {
             vehicle.setWorldOrigin(entity.getX(), entity.getY(), entity.getZ());
             sampler.capture(world, vehicle, terrain, blockPos, dt);
         }
+        RampDebugRenderer.publish(terrain);
     }
 
     @Override public void publish(List<SoftBodyVehicle> vehicles) {

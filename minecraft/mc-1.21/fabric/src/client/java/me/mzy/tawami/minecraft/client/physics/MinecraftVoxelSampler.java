@@ -82,9 +82,10 @@ public final class MinecraftVoxelSampler implements SoftBodyVehicle.VoxelBlockSa
             aabbs = buildRampAabbs(x, y, z, stepHeight);
         }
         if (aabbs == null) {
-            aabbs = toAabbs(boxes);
+            snapshot.cacheBlock(posLong, VoxelSnapshot.TYPE_COMPLEX, toAabbs(boxes));
+        } else {
+            snapshot.cacheRampBlock(posLong, aabbs);
         }
-        snapshot.cacheBlock(posLong, VoxelSnapshot.TYPE_COMPLEX, aabbs);
     }
 
     /** Height of a ground-level half-slab / bottom-stair collision box, or 0 if not one. */
@@ -129,7 +130,7 @@ public final class MinecraftVoxelSampler implements SoftBodyVehicle.VoxelBlockSa
                 if (!snapshot.canWriteRamp(cellPos)) break;
                 if (isObstructed(cx, y, cz)) break;
                 if (!isFullSupport(cx, y - 1, cz)) break;
-                snapshot.cacheBlock(cellPos, VoxelSnapshot.TYPE_COMPLEX, extension);
+                snapshot.cacheRampBlock(cellPos, extension);
             }
         }
         if (ownSegments.isEmpty()) return null;

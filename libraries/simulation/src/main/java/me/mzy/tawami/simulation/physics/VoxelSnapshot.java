@@ -12,9 +12,15 @@ public class VoxelSnapshot {
     public static class VoxelCell {
         public final byte type;
         public final float[] aabbs;
+        /** True for vehicle-only invisible ramp steps, used by the debug overlay. */
+        public final boolean ramp;
         public VoxelCell(byte type, float[] aabbs) {
+            this(type, aabbs, false);
+        }
+        public VoxelCell(byte type, float[] aabbs, boolean ramp) {
             this.type = type;
             this.aabbs = aabbs;
+            this.ramp = ramp;
         }
     }
 
@@ -51,12 +57,31 @@ public class VoxelSnapshot {
     }
 
     public void cacheBlock(long posLong, byte type, float[] complexAabbs) {
+        cacheBlock(posLong, type, complexAabbs, false);
+    }
+
+    /** Caches vehicle-only invisible ramp steps so a debug overlay can draw them. */
+    public void cacheRampBlock(long posLong, float[] complexAabbs) {
+        cacheBlock(posLong, TYPE_COMPLEX, complexAabbs, true);
+    }
+
+    private void cacheBlock(long posLong, byte type, float[] complexAabbs, boolean ramp) {
         if (type == TYPE_AIR) {
             cache.put(posLong, CELL_AIR);
         } else if (type == TYPE_FULL) {
             cache.put(posLong, CELL_FULL);
         } else {
-            cache.put(posLong, new VoxelCell(TYPE_COMPLEX, complexAabbs));
+            cache.put(posLong, new VoxelCell(TYPE_COMPLEX, complexAabbs, ramp));
+        }
+    }
+
+    /** Iterates cached invisible ramp cells as (packed block position, local AABBs). */
+    public void forEachRampCell(java.util.function.BiConsumer<Long, float[]> consumer) {
+        for (var entry : cache.long2ObjectEntrySet()) {
+            VoxelCell cell = entry.getValue();
+            if (cell.ramp && cell.aabbs != null) {
+                consumer.accept(entry.getLongKey(), cell.aabbs);
+            }
         }
     }
 

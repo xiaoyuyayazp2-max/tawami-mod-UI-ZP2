@@ -9,6 +9,7 @@ import me.mzy.tawami.minecraft.client.config.TawamiConfigManager;
 import me.mzy.tawami.minecraft.client.input.VehicleInputHandler;
 import me.mzy.tawami.minecraft.client.render.BeamDebugRenderer;
 import me.mzy.tawami.minecraft.client.render.LatchDebugRenderer;
+import me.mzy.tawami.minecraft.client.render.RampDebugRenderer;
 import me.mzy.tawami.minecraft.network.VehicleSpawnPayload;
 import me.mzy.tawami.simulation.physics.SoftBodyVehicle;
 import me.mzy.tawami.simulation.physics.electrics.ElectricSignals;
@@ -406,6 +407,12 @@ public final class TawamiMenuScreen extends Screen {
         addButton(t("Latch Hitboxes: ", "锁扣碰撞箱：") + onOff(LatchDebugRenderer.isEnabled()), left, y, contentWidth,
                 ROW_HEIGHT, true, () -> {
             LatchDebugRenderer.setEnabled(!LatchDebugRenderer.isEnabled());
+            rebuild();
+        });
+        y += ROW_STEP;
+        addButton(t("Ramp Surfaces: ", "斜坡斜面：") + onOff(RampDebugRenderer.isEnabled()), left, y, contentWidth,
+                ROW_HEIGHT, true, () -> {
+            RampDebugRenderer.setEnabled(!RampDebugRenderer.isEnabled());
             rebuild();
         });
         y += ROW_STEP;

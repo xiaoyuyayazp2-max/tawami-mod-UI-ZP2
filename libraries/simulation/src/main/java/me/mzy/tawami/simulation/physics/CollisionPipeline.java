@@ -29,6 +29,13 @@ public final class CollisionPipeline {
     static final int NARROW_STAT_BITS = 21;
     static final long NARROW_STAT_MASK = (1L << NARROW_STAT_BITS) - 1L;
 
+    /** Smooth S-curve ramp climb: peak lift speed, bounded acceleration, tracking gain and drag. */
+    private static final double RAMP_LIFT_MAX_SPEED = 6.0;
+    private static final double RAMP_LIFT_MAX_ACCEL = 80.0;
+    private static final double RAMP_LIFT_STIFFNESS = 40.0;
+    private static final double RAMP_LIFT_HORIZONTAL_DRAG = 4.0;
+    private static final double RAMP_LIFT_CLEARANCE = 0.002;
+
     private final VoxelSnapshot voxelSnapshot;
     private final SoftBodyCollisionManager collisionManager;
     private final SoftContactMode softContactMode;
@@ -985,15 +992,34 @@ public final class CollisionPipeline {
         WheelContainer wheels = vehicle.wheels;
         VoxelSnapshot snapshot = voxelSnapshot;
         double entityX = vehicle.entityX, entityY = vehicle.entityY, entityZ = vehicle.entityZ;
+        vehicle.ensureRampLiftCapacity(nodes.count);
+        double[] liftTargets = vehicle.rampLiftTargetY;
+        int activeLifts = 0;
 
         for (int i = 0; i < nodes.count; i++) {
-            if (!nodes.collision[i]) continue;
+            if (!nodes.collision[i]) {
+                liftTargets[i] = Double.NaN;
+                continue;
+            }
 
             double worldX = entityX + nodes.posX[i];
             double worldY = entityY + nodes.posY[i];
             double worldZ = entityZ + nodes.posZ[i];
 
-            if (worldY < 320 && worldY > -70 && snapshot.isSolid(worldX, worldY, worldZ)) {
+            double targetLocalY = liftTargets[i];
+            if (!Double.isNaN(targetLocalY)) {
+                boolean targetClear = !snapshot.isSolid(worldX, entityY + targetLocalY, worldZ);
+                if (targetClear && advanceRampLift(nodes, i, targetLocalY, dt)) {
+                    activeLifts++;
+                } else {
+                    liftTargets[i] = Double.NaN;
+                }
+                continue;
+            }
+
+            boolean embedded = worldY < 320 && worldY > -70
+                    && snapshot.isSolid(worldX, worldY, worldZ);
+            if (embedded) {
 
                 float oldLocalX = nodes.prevPosX[i];
                 float oldLocalY = nodes.prevPosY[i];
@@ -1007,19 +1033,27 @@ public final class CollisionPipeline {
                 boolean hitY = snapshot.isSolid(oldWorldX, worldY, oldWorldZ);
                 boolean hitZ = snapshot.isSolid(oldWorldX, oldWorldY, worldZ);
 
-                // A finely stepped ramp must lift the node vertically rather than
-                // bounce it back horizontally like a wall. The climb limit comes
-                // from the configured max climb height, so taller blocks stay walls
-                // until the player raises that limit.
-                if ((hitX || hitZ) && !hitY) {
-                    double stepTop = snapshot.surfaceTop(
-                            worldX, worldZ, oldWorldY - 0.05, worldY + 0.02);
+                // Finely stepped ramps lift the node along a smooth, acceleration-limited
+                // S curve instead of teleporting it. Position and velocity advance together
+                // so the beam solver on the next substep sees a continuous motion, not a
+                // huge spurious strain that would tear the vehicle apart. The same path
+                // also extracts nodes that are already embedded in a step face.
+                double climbLimit = snapshot.stepClimbHeight();
+                if (embedded || (hitX || hitZ) && !hitY) {
+                    double searchMin = oldWorldY - 0.05;
+                    double searchMax = Math.min(worldY + climbLimit + 0.10,
+                            oldWorldY + climbLimit + 0.10);
+                    double stepTop = snapshot.surfaceTop(worldX, worldZ, searchMin, searchMax);
                     double rise = stepTop - oldWorldY;
-                    double climbLimit = snapshot.stepClimbHeight();
-                    if (!Double.isNaN(stepTop) && rise > 0.0 && rise <= climbLimit) {
-                        nodes.posY[i] = (float) (stepTop - entityY + 0.001);
-                        if (nodes.velY[i] < 0.0f) nodes.velY[i] = 0.0f;
-                        continue;
+                    if (!Double.isNaN(stepTop) && rise > 0.0 && rise <= climbLimit + 0.02
+                            && !snapshot.isSolid(worldX, stepTop + RAMP_LIFT_CLEARANCE, worldZ)) {
+                        double localTarget = stepTop - entityY + RAMP_LIFT_CLEARANCE;
+                        if (localTarget > nodes.posY[i]) {
+                            liftTargets[i] = localTarget;
+                            if (advanceRampLift(nodes, i, localTarget, dt)) activeLifts++;
+                            else liftTargets[i] = Double.NaN;
+                            continue;
+                        }
                     }
                 }
 
@@ -1174,5 +1208,31 @@ public final class CollisionPipeline {
                 }
             }
         }
+        vehicle.rampLiftActiveCount = activeLifts;
+    }
+
+    /**
+     * Advances one node along a smooth, acceleration-limited climb toward
+     * {@code targetLocalY}. Returns true while the climb is still in progress.
+     */
+    private static boolean advanceRampLift(NodeContainer nodes, int i, double targetLocalY, double dt) {
+        double remaining = targetLocalY - nodes.posY[i];
+        if (remaining <= 0.0) {
+            nodes.posY[i] = (float) targetLocalY;
+            nodes.velY[i] = 0.0f;
+            return false;
+        }
+        double desiredVel = Math.min(RAMP_LIFT_MAX_SPEED, remaining * RAMP_LIFT_STIFFNESS);
+        double dvMax = RAMP_LIFT_MAX_ACCEL * dt;
+        double newVel = Math.max(nodes.velY[i] - dvMax, Math.min(nodes.velY[i] + dvMax, desiredVel));
+        if (newVel < 0.0) newVel = 0.0;
+
+        double step = Math.min(remaining, newVel * dt);
+        nodes.posY[i] += (float) step;
+        nodes.velY[i] = (float) (step / dt);
+        double drag = Math.max(0.0, 1.0 - RAMP_LIFT_HORIZONTAL_DRAG * dt);
+        nodes.velX[i] *= (float) drag;
+        nodes.velZ[i] *= (float) drag;
+        return remaining - step > 1e-5;
     }
 }

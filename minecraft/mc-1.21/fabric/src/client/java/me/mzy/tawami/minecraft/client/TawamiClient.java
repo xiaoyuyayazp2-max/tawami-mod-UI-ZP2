@@ -13,6 +13,7 @@ import me.mzy.tawami.minecraft.client.physics.ClientPhysicsLoop;
 import me.mzy.tawami.minecraft.client.network.RemotePhysicsClient;
 import me.mzy.tawami.minecraft.client.render.BeamDebugRenderer;
 import me.mzy.tawami.minecraft.client.render.LatchDebugRenderer;
+import me.mzy.tawami.minecraft.client.render.RampDebugRenderer;
 import me.mzy.tawami.minecraft.client.render.PhysicsVehicleRenderer;
 import me.mzy.tawami.minecraft.client.render.VehicleTextureUploader;
 import me.mzy.tawami.minecraft.client.ui.TawamiMenuScreen;
@@ -112,5 +113,6 @@ public class TawamiClient implements ClientModInitializer {
 		RemotePhysicsClient.registerClient();
 		BeamDebugRenderer.register();
 		LatchDebugRenderer.register();
+		RampDebugRenderer.register();
 	}
 }
