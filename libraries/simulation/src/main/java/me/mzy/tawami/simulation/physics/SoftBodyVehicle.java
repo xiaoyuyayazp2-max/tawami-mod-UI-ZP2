@@ -44,9 +44,6 @@ public class SoftBodyVehicle {
     public int globalNodeOffset = 0;
 
     public final NodeContainer nodes = new NodeContainer();
-    /** Per-node target local Y for an in-progress smooth ramp climb; NaN means inactive. */
-    public double[] rampLiftTargetY = new double[0];
-    public int rampLiftActiveCount = 0;
     public final ElectricBus electrics = new ElectricBus();
     public final BeamContainer normalBeams = new BeamContainer();
     public final CouplerContainer couplers = new CouplerContainer();
@@ -145,19 +142,6 @@ public class SoftBodyVehicle {
 
     public void setCollisionSoftness(float softness) {
         collisionSoftness = clampCollisionSoftness(softness);
-    }
-
-    public void ensureRampLiftCapacity(int count) {
-        if (rampLiftTargetY.length >= count) return;
-        double[] next = new double[count];
-        java.util.Arrays.fill(next, Double.NaN);
-        System.arraycopy(rampLiftTargetY, 0, next, 0, rampLiftTargetY.length);
-        rampLiftTargetY = next;
-    }
-
-    public void clearRampLift() {
-        java.util.Arrays.fill(rampLiftTargetY, Double.NaN);
-        rampLiftActiveCount = 0;
     }
 
     public void resetCollisionSoftness() {
@@ -1025,7 +1009,6 @@ public class SoftBodyVehicle {
      */
     public void reset() {
         collisionResetRevision++;
-        clearRampLift();
         triggeredBreakGroups.clear();
         triggeredDeformGroups.clear();
         electrics.resetValues();
@@ -1084,7 +1067,6 @@ public class SoftBodyVehicle {
         adaptiveDamperSpecs = List.of();
         flexbodies.clear();
         props.clear();
-        clearRampLift();
         cameras.clear();
         renderTimeline.clear();
         breakGroupMap.clear();

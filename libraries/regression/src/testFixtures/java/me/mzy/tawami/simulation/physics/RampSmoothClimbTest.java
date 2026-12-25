@@ -11,61 +11,87 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RampSmoothClimbTest {
     private static final float DT = 0.0005f;
-    private static final double MAX_STEP_RISE = 6.0 * DT + 1e-6;
-    private static final double MAX_STEP_ACCEL = 80.0 * DT + 1e-6;
+    private static final double MAX_LIFT = 0.025 + 1e-6;
 
     @Test
-    void embeddedNodeEscapesStepAlongBoundedCurve() {
+    void embeddedNodeEscapesStepInSmallBoundedIncrements() {
         VoxelSnapshot snapshot = rampSnapshot();
         SoftBodyVehicle vehicle = singleNode(0.05f, 0.45f, 0.5f, 0.05f, 0.40f, 0.5f);
         CollisionPipeline pipeline = new CollisionPipeline(snapshot, new SoftBodyCollisionManager());
         assertTrue(snapshot.isSolid(0.05, 0.45, 0.5), "test node must start embedded in the ramp");
 
         float previousY = vehicle.nodes.posY[0];
-        float previousVelY = vehicle.nodes.velY[0];
+        int liftSteps = 0;
         for (int step = 0; step < 600; step++) {
             pipeline.solveEnvironmentCollisions(vehicle, DT);
             double deltaY = vehicle.nodes.posY[0] - previousY;
-            double deltaVel = vehicle.nodes.velY[0] - previousVelY;
-            assertTrue(deltaY >= -1e-6 && deltaY <= MAX_STEP_RISE,
-                    "lift step must stay within smooth speed bound: " + deltaY);
-            assertTrue(deltaVel <= MAX_STEP_ACCEL,
-                    "lift acceleration must stay bounded: " + deltaVel);
+            assertTrue(deltaY >= -1e-6 && deltaY <= MAX_LIFT,
+                    "single contact correction must stay tiny: " + deltaY);
+            assertEquals(0.0f, vehicle.nodes.velY[0],
+                    "ramp correction must not impose an upward velocity");
+            if (deltaY > 1e-6) liftSteps++;
             previousY = vehicle.nodes.posY[0];
-            previousVelY = vehicle.nodes.velY[0];
         }
+        assertTrue(liftSteps > 1, "embedded extraction must be gradual, not a teleport");
         assertFalse(snapshot.isSolid(vehicle.nodes.posX[0], vehicle.nodes.posY[0], vehicle.nodes.posZ[0]),
                 "embedded node must be extracted from the step");
         assertTrue(vehicle.nodes.posY[0] >= 0.5, "node should reach the slab top");
     }
 
     @Test
-    void approachingRampClimbsWithoutSpuriousVelocitySpike() {
+    void approachingRampClimbsWithoutImposingVelocityOrDrag() {
         VoxelSnapshot snapshot = rampSnapshot();
-        SoftBodyVehicle vehicle = singleNode(0.90f, 0.01f, 0.5f, 0.90f, 0.01f, 0.5f);
-        vehicle.nodes.velX[0] = 5.0f;
+        SoftBodyVehicle vehicle = singleNode(1.60f, 0.01f, 0.5f, 1.60f, 0.01f, 0.5f);
+        vehicle.nodes.velX[0] = -5.0f;
         CollisionPipeline pipeline = new CollisionPipeline(snapshot, new SoftBodyCollisionManager());
 
         float previousY = vehicle.nodes.posY[0];
-        float previousVelY = vehicle.nodes.velY[0];
+        float maxY = previousY;
         int liftSteps = 0;
+        for (int step = 0; step < 600; step++) {
+            vehicle.nodes.prevPosX[0] = vehicle.nodes.posX[0];
+            vehicle.nodes.prevPosY[0] = vehicle.nodes.posY[0];
+            vehicle.nodes.prevPosZ[0] = vehicle.nodes.posZ[0];
+            vehicle.nodes.velY[0] += PhysicsWorld.GRAVITY * DT;
+            vehicle.nodes.posX[0] += vehicle.nodes.velX[0] * DT;
+            vehicle.nodes.posY[0] += vehicle.nodes.velY[0] * DT;
+            float velXBefore = vehicle.nodes.velX[0];
+            float velYBefore = vehicle.nodes.velY[0];
+            pipeline.solveEnvironmentCollisions(vehicle, DT);
+            double deltaY = vehicle.nodes.posY[0] - previousY;
+            assertTrue(deltaY <= MAX_LIFT, "ramp lift must not teleport: " + deltaY);
+            if (deltaY > 1e-6) {
+                assertEquals(velYBefore, vehicle.nodes.velY[0],
+                        "ramp correction must not inject upward velocity");
+                assertEquals(velXBefore, vehicle.nodes.velX[0],
+                        "ramp correction must not apply horizontal drag");
+                liftSteps++;
+            }
+            previousY = vehicle.nodes.posY[0];
+            maxY = Math.max(maxY, previousY);
+        }
+        assertTrue(liftSteps > 8, "climb should be spread across many contact substeps");
+        assertTrue(maxY > 0.30, "node should have climbed the ramp, maxY=" + maxY);
+    }
+
+    @Test
+    void nodeLeavingRampFallsNormallyUnderGravity() {
+        VoxelSnapshot snapshot = rampSnapshot();
+        snapshot.cacheBlock(VoxelSnapshot.asLong(3, -1, 0), VoxelSnapshot.TYPE_FULL, null);
+        SoftBodyVehicle vehicle = singleNode(3.5f, 0.6f, 0.5f, 3.5f, 0.6f, 0.5f);
+        vehicle.nodes.velY[0] = -0.5f;
+        CollisionPipeline pipeline = new CollisionPipeline(snapshot, new SoftBodyCollisionManager());
+
         for (int step = 0; step < 1200; step++) {
             vehicle.nodes.prevPosX[0] = vehicle.nodes.posX[0];
             vehicle.nodes.prevPosY[0] = vehicle.nodes.posY[0];
             vehicle.nodes.prevPosZ[0] = vehicle.nodes.posZ[0];
-            vehicle.nodes.posX[0] += vehicle.nodes.velX[0] * DT;
+            vehicle.nodes.velY[0] += PhysicsWorld.GRAVITY * DT;
+            vehicle.nodes.posY[0] += vehicle.nodes.velY[0] * DT;
             pipeline.solveEnvironmentCollisions(vehicle, DT);
-            double deltaY = vehicle.nodes.posY[0] - previousY;
-            double deltaVel = vehicle.nodes.velY[0] - previousVelY;
-            assertTrue(deltaY <= MAX_STEP_RISE, "ramp lift must not teleport: " + deltaY);
-            assertTrue(deltaVel <= MAX_STEP_ACCEL, "ramp lift must not spike acceleration: " + deltaVel);
-            if (deltaY > 1e-5) liftSteps++;
-            previousY = vehicle.nodes.posY[0];
-            previousVelY = vehicle.nodes.velY[0];
         }
-        assertTrue(liftSteps > 20, "smooth climb should span many substeps, not a single jump");
-        assertFalse(snapshot.isSolid(vehicle.nodes.posX[0], vehicle.nodes.posY[0], vehicle.nodes.posZ[0]),
-                "climbing node must not end up embedded");
+        assertEquals(0.0f, vehicle.nodes.posY[0], 0.02,
+                "node outside the ramp must fall to the ground, not hover");
     }
 
     @Test
@@ -73,12 +99,13 @@ class RampSmoothClimbTest {
         VoxelSnapshot snapshot = rampSnapshot();
         List<Long> rampCells = new ArrayList<>();
         snapshot.forEachRampCell((pos, aabbs) -> rampCells.add(pos));
-        assertEquals(1, rampCells.size());
+        assertEquals(2, rampCells.size());
         assertEquals(VoxelSnapshot.asLong(0, 0, 0), rampCells.get(0));
+        assertEquals(VoxelSnapshot.asLong(1, 0, 0), rampCells.get(1));
         snapshot.cacheBlock(VoxelSnapshot.asLong(4, 0, 0), VoxelSnapshot.TYPE_COMPLEX, new float[6]);
         rampCells.clear();
         snapshot.forEachRampCell((pos, aabbs) -> rampCells.add(pos));
-        assertEquals(1, rampCells.size(), "ordinary complex blocks must not be marked as ramps");
+        assertEquals(2, rampCells.size(), "ordinary complex blocks must not be marked as ramps");
     }
 
     private static VoxelSnapshot rampSnapshot() {
@@ -86,6 +113,7 @@ class RampSmoothClimbTest {
         snapshot.setStepClimbHeight(0.5);
         float[][] cells = VoxelRampGeometry.buildCells(0.5, 15.0, 1, 0);
         snapshot.cacheRampBlock(VoxelSnapshot.asLong(0, 0, 0), cells[0]);
+        snapshot.cacheRampBlock(VoxelSnapshot.asLong(1, 0, 0), cells[1]);
         snapshot.cacheBlock(VoxelSnapshot.asLong(1, -1, 0), VoxelSnapshot.TYPE_FULL, null);
         return snapshot;
     }
