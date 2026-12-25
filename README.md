@@ -375,7 +375,7 @@ Working so far:
 - Multiplayer keeps the last state when a driver disconnects; door/hood latches
   and boost pressure are not synced, and lights do not light up the surroundings
 - Gamepad support is untested on some PS4/DS4 hardware and drivers
-- See [CHANGELOG.md](CHANGELOG.md) for the `alpha v0.2.2` feature notes
+- See [ZP2-CHANGELOG.md](ZP2-CHANGELOG.md) for the `0.3.0-zp2` independent-line release notes, and [CHANGELOG.md](CHANGELOG.md) for the upstream `alpha v0.2.2` notes
 
 ---
 
